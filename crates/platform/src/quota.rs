@@ -215,7 +215,31 @@ pub(crate) fn find(name: &str) -> Option<PathBuf> {
             }
         }
     }
-    None
+    installed(&env::home_dir()?, name)
+}
+
+/// Công cụ AI cài kèm Antigravity hoặc tiện ích VS Code thì không có trong PATH.
+fn installed(home: &Path, name: &str) -> Option<PathBuf> {
+    let (own, extension, inside) = match name {
+        "agy" => return Some(home.join(".gemini/bin/agy.exe")).filter(|p| p.is_file()),
+        "claude" => (".local/bin/claude.exe", "anthropic.claude-code-", "resources/native-binary/claude.exe"),
+        "codex" => (".codex/bin/codex.exe", "openai.chatgpt-", "bin/windows-x86_64/codex.exe"),
+        _ => return None,
+    };
+    let own = home.join(own);
+    if own.is_file() {
+        return Some(own);
+    }
+    // Vừa cập nhật thì thư mục bản cũ vẫn còn đó, lấy bản mới nhất.
+    [".vscode", ".vscode-insiders", ".cursor", ".antigravity"]
+        .iter()
+        .filter_map(|editor| home.join(editor).join("extensions").read_dir().ok())
+        .flat_map(|dir| dir.flatten())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(extension))
+        .map(|e| e.path().join(inside))
+        .filter_map(|p| Some((p.metadata().ok().filter(|m| m.is_file())?.modified().ok()?, p)))
+        .max()
+        .map(|(_, p)| p)
 }
 
 fn scan_sessions(dir: &Path, latest: &mut Option<(SystemTime, PathBuf)>) {
@@ -337,7 +361,8 @@ fn failed(tool: Tool, old: &[Quota], state: QuotaState, source: QuotaSource) -> 
 
 fn due(tool: Tool, why: Why, age: Unix) -> bool {
     if tool == Tool::Antigravity {
-        why == Why::CardOpened && age > 600
+        // Lệnh này mất vài giây nên hỏi thưa hơn hai công cụ kia.
+        age > if why == Why::CardOpened { 600 } else { 900 }
     } else {
         age >= 300
     }

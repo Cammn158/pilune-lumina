@@ -101,9 +101,50 @@ fn kills_descendants() {
 fn cooldowns() {
     assert!(!due(Tool::Claude, Why::Idle, 299));
     assert!(due(Tool::Codex, Why::AgentFinished, 300));
-    assert!(!due(Tool::Antigravity, Why::ResetPassed, 901));
+    assert!(!due(Tool::Antigravity, Why::Idle, 900));
+    assert!(due(Tool::Antigravity, Why::AgentFinished, 901));
     assert!(!due(Tool::Antigravity, Why::CardOpened, 600));
     assert!(due(Tool::Antigravity, Why::CardOpened, 601));
+}
+
+/// Không có trong PATH thì tìm ở nơi công cụ tự cài, nhiều bản thì lấy bản mới nhất.
+#[test]
+fn finds_tools_outside_path() {
+    let home = empty_dir().unwrap();
+    let put = |p: &str| {
+        let p = home.join(p);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "x").unwrap();
+        thread::sleep(Duration::from_millis(30));
+        p
+    };
+    for name in ["agy", "claude", "codex", "t3"] {
+        assert_eq!(installed(&home, name), None, "{name}");
+    }
+    let agy = put(".gemini/bin/agy.exe");
+    put(".vscode/extensions/anthropic.claude-code-2.1.9-win32-x64/resources/native-binary/claude.exe");
+    let claude = put(".vscode/extensions/anthropic.claude-code-2.1.358-win32-x64/resources/native-binary/claude.exe");
+    let codex = put(".cursor/extensions/openai.chatgpt-26.1-win32-x64/bin/windows-x86_64/codex.exe");
+    fs::create_dir_all(home.join(".vscode/extensions/openai.chatgpt-27-win32-x64")).unwrap();
+    assert_eq!(installed(&home, "agy"), Some(agy));
+    assert_eq!(installed(&home, "claude"), Some(claude));
+    assert_eq!(installed(&home, "codex"), Some(codex));
+    let own = put(".local/bin/claude.exe");
+    assert_eq!(installed(&home, "claude"), Some(own), "bản cài riêng được ưu tiên");
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Hỏi thật ba công cụ trên máy này, chỉ in phần trăm.
+#[test]
+#[ignore = "gọi công cụ AI thật"]
+fn live_quota() {
+    for (tool, name) in TOOLS.into_iter().zip(["claude", "codex", "agy"]) {
+        let (path, start) = (find(name), Instant::now());
+        for q in native(tool, path.as_deref(), &[], now()) {
+            println!("{name}: {:?} {:?} {:?}", q.state, q.windows.iter().map(|w| (&w.kind, w.used)).collect::<Vec<_>>(), start.elapsed());
+        }
+        assert!(path.is_some(), "{name}");
+    }
 }
 
 #[test]

@@ -78,6 +78,18 @@ impl T3 {
     }
 }
 
+/// Mở đúng tab của phiên chạy trên máy, sau khi cửa sổ chứa nó đã được đưa lên trước.
+pub fn open_local(id: String) {
+    let _ = std::thread::Builder::new().name("open-agent".into()).spawn(move || {
+        let Some(uri) = crate::local_agents::link(&id) else { return };
+        // VS Code đưa link cho cửa sổ vừa được chọn, nên chờ nó nhận tiêu điểm xong.
+        std::thread::sleep(Duration::from_millis(250));
+        let uri = HSTRING::from(uri);
+        // SAFETY: URI UTF-16 còn sống suốt lời gọi, mã phiên đã được kiểm tra chỉ gồm số hex và dấu gạch.
+        unsafe { ShellExecuteW(None, w!("open"), &uri, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    });
+}
+
 /// Kho của T3 đổi liên tục khi có agent chạy, mỗi lần đọc mất hàng chục mili giây.
 /// Danh sách không đổi thì giãn dần tới ba nhịp, đổi thì đọc lại ngay nhịp sau.
 #[derive(Default)]
@@ -191,6 +203,7 @@ fn query(db: &Connection) -> rusqlite::Result<Vec<Agent>> {
             child: r.get(5)?,
             state,
             since: r.get(7)?,
+            step: String::new(),
         })
     })?
     .collect()

@@ -604,6 +604,7 @@ fn actions_keys_motions_notch_long_text_and_hit_targets() {
         state: AgentState::WaitingInput,
         since: sample::NOW - 120,
         child: false,
+        step: String::new(),
     }]);
     app_long.saved.todos = vec![Todo {
         id: 9,

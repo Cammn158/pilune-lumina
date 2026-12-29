@@ -1156,6 +1156,7 @@ fn long_title_clamps_to_440_and_all_targets_at_least_28() {
             state: AgentState::WaitingCommand,
             since: sample::NOW,
             child: false,
+            step: String::new(),
         };
         a.pill = Pill::AgentWaiting(ag);
         let p_ag = view::pill(&Cx::new(&a, 0, &ink));

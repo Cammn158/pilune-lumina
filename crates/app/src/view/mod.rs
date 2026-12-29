@@ -188,6 +188,11 @@ pub fn tool_icon(tool: Tool) -> &'static str {
     }
 }
 
+/// Logo của agent, hoặc hình bo mạch khi đó là một lượt build.
+pub fn agent_logo(a: &pilune_core::data::Agent, size: f32) -> Node<Action> {
+    if a.is_build() { icon("f-developer-board", size).color(WHITE) } else { tool_logo(a.tool, size) }
+}
+
 /// Logo công cụ AI không có khung nền (dùng trên thanh và pill).
 pub fn tool_logo(tool: Tool, size: f32) -> Node<Action> {
     let n = icon(tool_icon(tool), size);

@@ -20,6 +20,7 @@ use super::{Cx, cards, ellipsis, icon_button, library, small_button, tool_badge}
 
 pub(super) fn has_ports(cx: &Cx) -> bool {
     !cx.app.coding.ports.is_empty()
+        || cx.app.coding.boards.as_ref().is_some_and(|b| !b.is_empty())
         || cx.app.coding.containers.as_ref().is_some_and(|c| !c.is_empty())
 }
 
@@ -62,7 +63,11 @@ pub(super) fn tile_project(p: &Project) -> Node<Action> {
 
 pub(super) fn tile_ports(cx: &Cx) -> Node<Action> {
     let ports = &cx.app.coding.ports;
-    let (right, summary) = if !ports.is_empty() {
+    let boards = cx.app.coding.boards.as_deref().unwrap_or(&[]);
+    let (right, summary) = if let Some(b) = boards.first() {
+        let right = if ports.is_empty() { tf!("{} bo", "{} boards", boards.len()) } else { tf!("{} bo, {} cổng", "{} boards, {} ports", boards.len(), ports.len()) };
+        (Some(right), format!("{} {}", b.com, if b.user.is_empty() { &b.name } else { &b.user }))
+    } else if !ports.is_empty() {
         let mut list: Vec<String> = ports.iter().filter(|p| p.web).map(|p| p.port.to_string()).collect();
         if list.is_empty() {
             list = ports.iter().map(|p| p.port.to_string()).collect();
@@ -112,14 +117,23 @@ pub(super) fn ports(cx: &Cx, max_h: f32) -> Node<Action> {
     let list = &cx.app.coding.ports;
     let header = sub_header(t!("Cổng dev", "Dev ports"), (!list.is_empty()).then(|| tf!("{} cổng", "{} ports", list.len())));
     let containers = cx.app.coding.containers.as_deref().filter(|c| !c.is_empty());
-    if list.is_empty() && containers.is_none() {
+    let boards = cx.app.coding.boards.as_deref().unwrap_or(&[]);
+    if list.is_empty() && containers.is_none() && boards.is_empty() {
         return sub_page("ports", header, vec![empty_state(t!("Chưa có cổng nào đang mở", "No open ports"))], 2.0, max_h);
     }
 
-    let mut items: Vec<Node<Action>> = list
-        .iter()
-        .map(|p| port_row(p, cx.app.coding.confirm == Some((p.port, p.pid))))
-        .collect();
+    let mut items: Vec<Node<Action>> = Vec::new();
+    if !boards.is_empty() {
+        items.push(text(t!("Bo mạch", "Boards"), 13.0, 600).color(MUTED));
+        items.push(vgap(7.0));
+        items.extend(boards.iter().map(board_row));
+        if !list.is_empty() {
+            items.push(vgap(16.0));
+            items.push(text(t!("Server trên máy", "Local servers"), 13.0, 600).color(MUTED));
+            items.push(vgap(7.0));
+        }
+    }
+    items.extend(list.iter().map(|p| port_row(p, cx.app.coding.confirm == Some((p.port, p.pid)))));
 
     if let Some(cs) = containers {
         if !items.is_empty() {
@@ -132,6 +146,13 @@ pub(super) fn ports(cx: &Cx, max_h: f32) -> Node<Action> {
     }
 
     sub_page("ports", header, items, 2.0, max_h)
+}
+
+fn board_row(b: &pilune_core::data::Board) -> Node<Action> {
+    let badge = row([icon("f-developer-board", 19.0).color(WHITE)]).size(27.0, 27.0).bg(WHITE.alpha(0.12)).radius(8.0).center();
+    let sub = if b.user.is_empty() { b.name.clone() } else { tf!("{}, {} đang dùng", "{}, used by {}", b.name, b.user) };
+    let copy = icon_button("f-copy", 16.0, tf!("Chép {}", "Copy {}", b.com), Action::Copy(b.com.clone()));
+    row([badge, two_lines(&b.com, &sub), copy]).gap(11.0).pad(0.0, 8.0, 0.0, 8.0).key(Key::at("board", &b.com), Motion::Slide)
 }
 
 fn port_row(p: &Port, confirm: bool) -> Node<Action> {

@@ -1,0 +1,26 @@
+[bar]
+position = "top"
+auto_hide = true
+lumina_reveal = true
+wheel = true
+double_click = "hide_bar"
+height = 34
+icon_size = 22
+left = ["wallpaper", "apps", "project"]
+right = ["machine", "quota", "github"]
+
+[pill]
+tiles = ["agent", "dev_ports", "music", "weather", "timer", "focus", "todos", "notifications", "clipboard", "shelf", "calendar"]
+
+[appearance]
+language = "vi"
+theme = "wallpaper"
+material = "wallpaper"
+corners = "round"
+motion = "bouncy"
+
+[quota]
+show = ["antigravity", "claude", "codex"]
+
+[updates]
+auto = false

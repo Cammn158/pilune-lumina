@@ -4,12 +4,21 @@
 )
 
 $ErrorActionPreference = "Stop"
-$Exe = Join-Path $PSScriptRoot "target\release\pilune.exe"
+# Bản mang đi có pilune.exe nằm cạnh script này, bản trong repo thì nằm ở target\release.
+$Exe = Join-Path $PSScriptRoot "pilune.exe"
+if (-not (Test-Path $Exe)) { $Exe = Join-Path $PSScriptRoot "target\release\pilune.exe" }
 $ConfigPath = Join-Path $env:APPDATA "Pilune\config.toml"
 
 if (-not (Test-Path $Exe)) {
     Write-Error "Chưa tìm thấy file thực thi: $Exe. Hãy chạy cargo build --release trước."
     exit 1
+}
+
+# Máy mới chưa có cấu hình thì dùng bộ mẫu đi kèm. Đã có thì không bao giờ ghi đè.
+$Starter = Join-Path $PSScriptRoot "config-mau.toml"
+if ((Test-Path $Starter) -and -not (Test-Path $ConfigPath)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $ConfigPath) | Out-Null
+    Copy-Item $Starter $ConfigPath
 }
 
 switch ($Mode) {

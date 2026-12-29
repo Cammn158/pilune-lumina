@@ -18,7 +18,7 @@ use pilune_ui::node::{
 
 use pilune_ui::layout;
 
-use super::{Cx, digits, ellipsis, single_line, speaker_icon, tool_logo};
+use super::{Cx, agent_logo, digits, ellipsis, single_line, speaker_icon};
 
 /// Chiều cao viên pill ở trạng thái thu gọn: luôn khớp với chiều cao thanh đang đặt (Nổi và Notch).
 fn pill_h(cx: &Cx) -> f32 {
@@ -80,7 +80,10 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
 
     let pill = if cx.app.pill_visible_on(cx.monitor) { &cx.app.pill } else { &Pill::Date };
     let (name, content, fixed_w, edge) = match pill {
-        Pill::Date => ("date", pill_date(cx, h), None, None),
+        Pill::Date => match cx.app.agent_shown() {
+            Some((agent, others)) => ("agent", pill_agent_running(cx, agent, others, h), None, None),
+            None => ("date", pill_date(cx, h), None, None),
+        },
         Pill::Media(media) => {
             let w = lyric_pill_w(cx, media, show_wait, h);
             max_w = w;
@@ -267,12 +270,38 @@ fn pill_media(cx: &Cx, media: &Media, show_wait: bool, w: f32, h: f32) -> Node<A
         .gap(9.0)
 }
 
+/// Agent đang chạy tới đâu: logo, tên, bước đang làm và thời gian.
+pub(crate) fn agent_status(cx: &Cx, agent: &Agent, others: usize, size: f32) -> Vec<Node<Action>> {
+    let waiting = agent.state != AgentState::Running;
+    let line = pilune_core::agents::status_line(agent, cx.app.unix());
+    let main = row([
+        agent_logo(agent, size + 1.5),
+        text(agent.name.clone(), size, 600).color(WHITE),
+        ellipsis(line, size, 500).color(if waiting { WARN } else { WHITE.alpha(0.78) }),
+    ])
+    .gap(size * 0.5)
+    .button(tf!("Mở cửa sổ của {}", "Open {}'s window", agent.name), Action::AgentClick(agent.id.clone()));
+    let mut kids = vec![main];
+    if others > 0 {
+        kids.push(
+            text(format!("+{others}"), size, 600)
+                .color(MUTED)
+                .button(t!("Xem mọi AI đang chạy", "See every running agent"), Action::Open(Place::Panel(Page::Agents))),
+        );
+    }
+    kids
+}
+
+fn pill_agent_running(cx: &Cx, agent: &Agent, others: usize, h: f32) -> Node<Action> {
+    row(agent_status(cx, agent, others, 14.0)).h(Len::Px(h)).pad(14.0, 0.0, 14.0, 0.0).gap(8.0)
+}
+
 fn pill_agent_waiting(cx: &Cx, agent: &Agent, h: f32) -> Node<Action> {
     let lead = match agent.state {
         AgentState::WaitingInput => tf!("{} hỏi bạn", "{} needs input", agent.name),
         _ => tf!("{} chờ duyệt", "{} needs approval", agent.name),
     };
-    let mut kids = vec![tool_logo(agent.tool, 16.0), ellipsis(lead, 14.5, 600).color(WHITE)];
+    let mut kids = vec![agent_logo(agent, 16.0), ellipsis(lead, 14.5, 600).color(WHITE)];
     if !agent.title.is_empty() {
         kids.push(ellipsis(&agent.title, 14.5, 500).color(MUTED));
     }
@@ -287,7 +316,7 @@ fn pill_agent_done(agent: &Agent, h: f32) -> Node<Action> {
     } else {
         tf!("{} đã xong", "{} finished", agent.name)
     };
-    let mut kids = vec![tool_logo(agent.tool, 16.0), ellipsis(lead, 14.5, 600).color(WHITE)];
+    let mut kids = vec![agent_logo(agent, 16.0), ellipsis(lead, 14.5, 600).color(WHITE)];
     if !agent.title.is_empty() {
         kids.push(ellipsis(&agent.title, 14.5, 500).color(MUTED));
     }

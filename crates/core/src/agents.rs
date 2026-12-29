@@ -1,6 +1,31 @@
 //! Xác định công cụ và tên hiển thị của agent từ định danh và tên model.
 
-use crate::data::Tool;
+use crate::data::{Agent, AgentState, Tool, Unix};
+
+impl Agent {
+    /// Lượt build hoặc nạp firmware, đi chung đường với agent để hiện và báo giống nhau.
+    pub fn is_build(&self) -> bool {
+        self.id.starts_with("build:")
+    }
+}
+
+/// Agent đang làm gì, một dòng ngắn cho thanh, ví dụ `Sửa bar.rs · 3 phút`.
+pub fn status_line(a: &Agent, now: Unix) -> String {
+    let what = match a.state {
+        AgentState::WaitingInput => crate::t!("đang hỏi bạn", "needs input"),
+        AgentState::WaitingCommand => crate::t!("chờ bạn duyệt", "needs approval"),
+        AgentState::Running if a.step.is_empty() => crate::t!("đang chạy", "running"),
+        AgentState::Running => a.step.as_str(),
+        AgentState::Done => crate::t!("đã xong", "finished"),
+        AgentState::Failed => crate::t!("bị lỗi", "failed"),
+    };
+    let minutes = now.saturating_sub(a.since) / 60;
+    match minutes {
+        ..=0 => what.to_owned(),
+        1..=59 => crate::tf!("{what} · {minutes} phút", "{what} · {minutes} min"),
+        _ => crate::tf!("{what} · {} giờ", "{what} · {} hr", minutes / 60),
+    }
+}
 
 /// Đổi định danh nguồn và tên model thành công cụ + tên ngắn hiển thị trên giao diện.
 /// Ví dụ: `("antigravity_2", "gemini-4-neon")` → `(Tool::Antigravity, "Neon")`.

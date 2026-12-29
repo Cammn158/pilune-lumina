@@ -111,6 +111,7 @@ pub enum Event {
     /// Commit mỗi ngày của người dùng trong các dự án trên máy, phần tử cuối là hôm nay.
     Commits(crate::data::LocalCommits),
     Ports(Vec<Port>),
+    Boards(Vec<crate::data::Board>),
     /// `None` khi Docker không chạy.
     Containers(Option<Vec<Container>>),
     /// Theo thứ tự trong file cấu hình.

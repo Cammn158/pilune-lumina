@@ -632,6 +632,7 @@ mod tests {
             state,
             since: 1_000_000,
             child: false,
+            step: String::new(),
         };
         let mut app = app();
         app.on(1, Msg::Event(Event::Agents(Some(vec![agent(AgentState::Running)]))));

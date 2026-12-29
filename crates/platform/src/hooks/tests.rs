@@ -176,3 +176,26 @@ fn disabled_only_clears_hooks() {
     drop(hooks);
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+fn local_sessions_show_without_hooks_and_hooks_add_the_waiting_state() {
+    let make = |id: &str, state, step: &str| Agent {
+        id: id.into(), title: "Việc".into(), project: "p".into(), tool: Tool::Claude, name: "Opus".into(),
+        state, since: 5, child: false, step: step.into(),
+    };
+    let mut st = State::default();
+    let (tx, rx) = mpsc::channel();
+    let emit: Emit = Arc::new(move |e| { let _ = tx.send(e); });
+    st.publish(&emit, 10);
+    assert!(matches!(rx.try_recv(), Ok(Event::Agents(None))));
+    st.local = Some(vec![make("claude:a", AgentState::Running, "Sửa a.rs")]);
+    st.publish(&emit, 10);
+    let Ok(Event::Agents(Some(list))) = rx.try_recv() else { panic!() };
+    assert_eq!((list.len(), list[0].step.as_str()), (1, "Sửa a.rs"));
+    st.sessions = vec![(make("claude:a", AgentState::WaitingCommand, ""), 10), (make("claude:sub", AgentState::Running, ""), 10)];
+    let list = st.merged();
+    assert_eq!((list.len(), list[0].state, list[0].step.as_str()), (2, AgentState::WaitingCommand, "Sửa a.rs"));
+    // Đã duyệt xong và phiên kết thúc thì file phiên là đúng.
+    st.local = Some(vec![make("claude:a", AgentState::Done, "")]);
+    assert_eq!(st.merged()[0].state, AgentState::Done);
+}

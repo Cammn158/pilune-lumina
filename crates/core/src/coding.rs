@@ -107,6 +107,8 @@ pub struct Coding {
     pub commits: crate::data::LocalCommits,
     pub ports: Vec<Port>,
     pub containers: Option<Vec<Container>>,
+    /// `None` là chưa đọc lần nào, để lúc mở Pilune không báo các bo đã cắm sẵn.
+    pub boards: Option<Vec<crate::data::Board>>,
     pub sites: Vec<Site>,
     pub clips: Vec<Clip>,
     pub clip_ui: ClipUi,
@@ -334,6 +336,17 @@ impl App {
                 c.ports = ports;
             }
             Event::Containers(list) => c.containers = list,
+            Event::Boards(list) => {
+                if let Some(old) = &c.boards {
+                    let has = |all: &[crate::data::Board], com: &str| all.iter().any(|b| b.com == com);
+                    let said = list.iter().find(|b| !has(old, &b.com)).map(|b| crate::tf!("Đã cắm {} · {}", "Connected {} · {}", b.name, b.com))
+                        .or_else(|| old.iter().find(|b| !has(&list, &b.com)).map(|b| crate::tf!("Đã rút {} · {}", "Disconnected {} · {}", b.name, b.com)));
+                    if let Some(text) = said {
+                        self.state.pill.show_said(now, text, ERROR_MS);
+                    }
+                }
+                c.boards = Some(list);
+            }
             Event::Sites(sites) => {
                 for s in sites.iter().filter(|s| s.down.is_some()) {
                     if c.sites.iter().any(|o| o.url == s.url && o.down.is_none()) {
@@ -687,6 +700,20 @@ mod tests {
 
     fn site(url: &str, down: Option<Unix>) -> Site {
         Site { name: url.into(), url: url.into(), host: url.into(), history: vec![], down }
+    }
+
+    #[test]
+    fn boards_tell_when_plugged_and_unplugged_but_not_at_start() {
+        let board = |com: &str, user: &str| crate::data::Board { com: com.into(), name: "CH343".into(), user: user.into() };
+        let mut app = App::new(Default::default(), Default::default());
+        app.on(0, Msg::Event(Event::Boards(vec![board("COM3", "")])));
+        assert_eq!(app.pill, crate::app::Pill::Date);
+        app.on(1, Msg::Event(Event::Boards(vec![board("COM3", "esptool")])));
+        assert_eq!(app.pill, crate::app::Pill::Date, "đổi chương trình giữ cổng thì không báo");
+        app.on(2, Msg::Event(Event::Boards(vec![board("COM3", ""), board("COM17", "")])));
+        assert_eq!(app.pill, crate::app::Pill::Said("Đã cắm CH343 · COM17".into()));
+        app.on(3, Msg::Event(Event::Boards(vec![board("COM17", "")])));
+        assert_eq!(app.pill, crate::app::Pill::Said("Đã rút CH343 · COM3".into()));
     }
 
     #[test]

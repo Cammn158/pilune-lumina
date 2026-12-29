@@ -1056,7 +1056,7 @@ fn tile_agents(agents: &[Agent]) -> Node<Action> {
     let val = match top {
         Some(a) => {
             let mut kids = vec![
-                tool_logo(a.tool, 16.0),
+                super::agent_logo(a, 16.0),
                 ellipsis(&a.title, 16.0, 600).color(WHITE).grow(),
             ];
             if !a.project.is_empty() {
@@ -1335,7 +1335,7 @@ fn page_agents(cx: &Cx, max_h: f32) -> Node<Action> {
             .button(t!("Cài đặt báo trạng thái agent", "Agent status settings"), Action::Open(Place::Panel(Page::Hooks)));
         sub_header_with("Agent", Some(gear))
     } else {
-        sub_header("Agent", Some(t!("từ T3 Code", "from T3 Code").into()))
+        sub_header("Agent", cx.app.config.t3code.enabled.then(|| t!("từ T3 Code", "from T3 Code").into()))
     };
     let list = cx.app.agents.as_deref().unwrap_or(&[]);
 
@@ -1440,6 +1440,8 @@ fn agent_list_row(cx: &Cx, a: &Agent, time_str: String) -> Node<Action> {
             tf!("{}, bị lỗi", "{}, failed", single_line(&a.project))
         };
         (s, BAD)
+    } else if !a.step.is_empty() {
+        (if a.project.is_empty() { a.step.clone() } else { format!("{} · {}", single_line(&a.project), a.step) }, MUTED)
     } else {
         (single_line(&a.project), MUTED)
     };
@@ -1451,7 +1453,12 @@ fn agent_list_row(cx: &Cx, a: &Agent, time_str: String) -> Node<Action> {
     .gap(0.0)
     .grow();
 
-    let mut children = vec![tool_badge(a.tool, false), info];
+    let badge = if a.is_build() {
+        row([super::agent_logo(a, 19.0)]).size(27.0, 27.0).bg(WHITE.alpha(0.12)).radius(8.0).center()
+    } else {
+        tool_badge(a.tool, false)
+    };
+    let mut children = vec![badge, info];
     children.extend(context(cx, a));
     children.push(ellipsis(time_str, 13.0, 500).color(MUTED).max_w(110.0));
     row(children)

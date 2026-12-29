@@ -573,7 +573,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
         update: Updater::start(&worker, config.updates.auto && !opt.check, emit.clone(), files.logger()),
         hidden,
     };
-    src.apps.watch_bounds(config.bar.auto_hide.smart());
+    src.apps.watch_bounds(config.bar.auto_hide.smart() || config.bar.lumina_reveal);
     src.apps.pinned(&config.apps.meta_ids());
     if !config.apps.icons.is_empty() {
         let icon_dir = files.local().join("icon");
@@ -1517,7 +1517,7 @@ impl Shell {
             self.src.repos = Repos::start(&self.worker, c.start.project_folders.clone(), self.emit.clone());
             self.src.repos.count_commits(c.github.enabled);
         }
-        self.src.apps.watch_bounds(c.bar.auto_hide.smart());
+        self.src.apps.watch_bounds(c.bar.auto_hide.smart() || c.bar.lumina_reveal);
         self.src.apps.pinned(&c.apps.meta_ids());
         if c.apps.icons != old.apps.icons {
             let icon_dir = self.files.local().join("icon");
@@ -1780,7 +1780,9 @@ impl Shell {
         }
         let info = &self.monitors[mon].screen.info;
         let r = info.rect;
-        let inside_x = p.x >= r.x && p.x < r.x + r.w;
+        let (zone_x, zone_w) = frames::lumina_zone(r.w as f32 / info.scale);
+        let x = (p.x - r.x) as f32 / info.scale;
+        let inside_x = x >= zone_x && x < zone_x + zone_w;
         let dist_px = if self.app.config.bar_below() {
             (r.y + r.h - 1 - p.y).max(0)
         } else {
@@ -3490,6 +3492,8 @@ impl Shell {
             Effect::OpenAgent(thread) => {
                 if let Some(t3) = &self.src.t3 {
                     t3.open(&thread);
+                } else {
+                    pilune_platform::agents::open_local(thread);
                 }
             }
             Effect::InvokeNotice(n,index,values) => self.src.notices.invoke(*n,index,values),
@@ -4363,16 +4367,52 @@ fn sample_dirty(app: &App, old: pilune_core::data::Sample, visible: bool) -> boo
 }
 
 // Khi đóng bảng chỉ icon ghim và mũi tên khay xuất hiện trên thanh.
-type TrayAgentFace = (Vec<pilune_core::data::TrayIcon>, bool, Pill, bool, Option<u64>);
+type TrayAgentFace = (Vec<pilune_core::data::TrayIcon>, bool, Pill, bool, Option<u64>, Option<(pilune_core::data::Agent, usize)>);
 
 fn tray_agent_face(app: &App) -> TrayAgentFace {
-    (app.tray_pinned.clone(), app.tray_hidden.is_empty(), app.pill.clone(), app.waiting, app.terminal_alert)
+    (app.tray_pinned.clone(), app.tray_hidden.is_empty(), app.pill.clone(), app.waiting, app.terminal_alert, agent_face(app))
 }
 
-fn tray_agent_dirty(app: &App, (pins, empty, pill, waiting, alert): TrayAgentFace) -> bool {
+/// Những gì của agent đang hiện trên thanh. Tên việc không hiện ở đó nên không tính.
+fn agent_face(app: &App) -> Option<(pilune_core::data::Agent, usize)> {
+    app.agent_shown().map(|(a, others)| (pilune_core::data::Agent { title: String::new(), ..a.clone() }, others))
+}
+
+#[test]
+fn running_agent_shows_on_the_tucked_capsule_only_in_lumina() {
+    use pilune_core::{config::AutoHide, data::{Bitmap, Pic}, sample};
+    let ink = pilune_ui::Ink::new().unwrap();
+    let mut app = sample::app(&|_| Pic(Arc::new(Bitmap { w: 1, h: 1, px: vec![255; 4] })));
+    app.config.bar.auto_hide = AutoHide::Always;
+    app.bar_up = None;
+    assert!(app.agent_now().is_some() && app.agent_shown().is_none());
+    app.config.bar.lumina_reveal = true;
+    let capsule = |app: &App| frames::tucked_frames(&Cx::new(app, 0, &ink), 1920.).pop().unwrap();
+    let busy = capsule(&app);
+    let old = tray_agent_face(&app);
+    app.agents.as_mut().unwrap().iter_mut().for_each(|a| a.title.push('x'));
+    assert!(!tray_agent_dirty(&app, old) && busy == capsule(&app));
+    let old = tray_agent_face(&app);
+    app.agents.as_mut().unwrap().iter_mut().for_each(|a| (a.state, a.step) = (pilune_core::data::AgentState::Running, "Sửa bar.rs".into()));
+    assert!(tray_agent_dirty(&app, old) && busy != capsule(&app));
+    let screen = app.monitors[0].rect;
+    app.on(app.now, Msg::Event(Event::BarWindows(vec![(0, true, screen)])));
+    app.on(app.now + 1_000, Msg::Event(Event::Wake));
+    let small = capsule(&app);
+    assert!(small.rect.w < 80. && small.rect.y + small.rect.h <= 13., "{:?}", small.rect);
+    app.on(app.now + 1_100, Msg::Do(0, Action::LuminaWake(true)));
+    let open = capsule(&app);
+    assert!(open.rect.w > 300.);
+    let texts = format!("{:?}", open.content);
+    assert!(texts.contains("AgentClick") && texts.contains("BarPinOpen"));
+    app.agents = None;
+    assert!(capsule(&app).rect.w < busy.rect.w);
+}
+
+fn tray_agent_dirty(app: &App, (pins, empty, pill, waiting, alert, agent): TrayAgentFace) -> bool {
     app.open.is_some() || app.settings.is_some() || app.sorting.is_some()
         || pins != app.tray_pinned || empty != app.tray_hidden.is_empty() || pill != app.pill
-        || waiting != app.waiting || alert != app.terminal_alert
+        || waiting != app.waiting || alert != app.terminal_alert || agent != agent_face(app)
 }
 
 #[test]

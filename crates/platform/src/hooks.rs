@@ -6,6 +6,8 @@ mod tests;
 
 use pilune_core::t;
 use crate::{
+    bench::Bench,
+    local_agents::Local,
     repos::find_in_path,
     worker::{PollHandle, Worker},
 };
@@ -96,6 +98,7 @@ fn agent(bytes: &[u8], now: Unix) -> Option<Agent> {
         state,
         since: now,
         child: m.child,
+        step: String::new(),
     })
 }
 
@@ -110,6 +113,10 @@ fn now() -> Unix {
 struct State {
     hooks: Vec<Hooked>,
     sessions: Vec<(Agent, Unix)>,
+    /// Đọc từ file phiên trên máy, `None` là chưa đọc lần nào.
+    local: Option<Vec<Agent>>,
+    /// Các lượt build và nạp firmware.
+    builds: Vec<Agent>,
     last: Option<Option<Vec<Agent>>>,
 }
 
@@ -120,15 +127,26 @@ impl State {
                 // Đóng cửa sổ lệnh giữa chừng thì không có tin kết thúc, nên phiên im quá lâu phải tự rời đi.
                 && now.saturating_sub(*seen) < if a.state == AgentState::WaitingCommand { 4 * 3600 } else { 1800 }
         });
-        let next = self
-            .hooks
-            .iter()
-            .any(|h| h.on)
-            .then(|| self.sessions.iter().map(|(a, _)| a.clone()).collect());
+        let next = (self.local.is_some() || self.hooks.iter().any(|h| h.on)).then(|| self.merged());
         if self.last.as_ref() != Some(&next) {
             self.last = Some(next.clone());
             emit(Event::Agents(next));
         }
+    }
+    /// File phiên cho biết tên việc và bước đang làm, hook cho biết lúc nào đang chờ duyệt lệnh.
+    fn merged(&self) -> Vec<Agent> {
+        let mut list = self.local.clone().unwrap_or_default();
+        for (hook, _) in &self.sessions {
+            match list.iter_mut().find(|a| a.id == hook.id) {
+                Some(a) if hook.state == AgentState::WaitingCommand && a.state == AgentState::Running => {
+                    (a.state, a.since) = (hook.state, hook.since);
+                }
+                Some(_) => {}
+                None => list.push(hook.clone()),
+            }
+        }
+        list.extend(self.builds.iter().cloned());
+        list
     }
     fn receive(&mut self, mut a: Agent, emit: &Emit) {
         let time = a.since;
@@ -151,6 +169,8 @@ pub struct Hooks {
     state: Option<Arc<Mutex<State>>>,
     server: Arc<Mutex<Option<pipe::Server>>>,
     _poll: Option<PollHandle>,
+    _local: Option<PollHandle>,
+    _bench: Option<PollHandle>,
 }
 
 impl Hooks {
@@ -168,12 +188,48 @@ impl Hooks {
                 }
             })
         });
+        let local = state.as_ref().zip(Local::new()).map(|(state, mut local)| {
+            let weak = Arc::downgrade(state);
+            let emit = emit.clone();
+            worker.on_bar(1, move || {
+                let Some(s) = weak.upgrade() else { return };
+                let time = now();
+                let list = local.read(time);
+                let mut st = s.lock().unwrap();
+                st.local = Some(list);
+                if st.last.is_some() {
+                    st.publish(&emit, time);
+                }
+            })
+        });
+        let bench = state.as_ref().map(|state| {
+            let weak = Arc::downgrade(state);
+            let emit = emit.clone();
+            let mut bench = Bench::default();
+            let mut boards = None;
+            worker.every(1, move || {
+                let Some(s) = weak.upgrade() else { return };
+                let time = now();
+                let (builds, found) = bench.read(time);
+                if boards.as_ref() != Some(&found) {
+                    boards = Some(found.clone());
+                    emit(Event::Boards(found));
+                }
+                let mut st = s.lock().unwrap();
+                st.builds = builds;
+                if st.last.is_some() {
+                    st.publish(&emit, time);
+                }
+            })
+        });
         let hooks = Self {
             worker: worker.clone(),
             emit,
             state,
             server: Default::default(),
             _poll: poll,
+            _local: local,
+            _bench: bench,
         };
         if on {
             hooks.refresh(None)

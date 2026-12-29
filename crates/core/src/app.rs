@@ -871,6 +871,10 @@ impl App {
             self.state.bar_windows = std::mem::take(&mut self.state.bar_pending);
             self.state.bar_settle = None;
         }
+        // Ghim chỉ giữ khi thanh không đè lên cửa sổ nào, nếu không nó che mất nút thu nhỏ/phóng to/đóng.
+        if self.config.bar.auto_hide.enabled() && self.bar_pinned.is_some_and(|mon| self.window_under_bar(mon)) {
+            self.bar_pinned = None;
+        }
         if let Some(pin) = self.bar_pinned {
             self.state.hidden_once = None;
             self.bar_up = Some(pin);
@@ -917,15 +921,28 @@ impl App {
             AutoHide::Never => false,
             AutoHide::Always => true,
             AutoHide::Maximized => self.state.bar_windows.iter().any(|&(id, max, _)| id == mon && max),
-            AutoHide::Touching => self.monitors.get(mon).is_some_and(|m| {
-                let screen = m.rect;
-                let h = (self.config.bar_height_reserved() * m.scale).round() as i32;
-                let y = if self.config.bar_below() { screen.y + screen.h - h } else { screen.y };
-                self.state.bar_windows.iter().any(|&(_, _, r)| {
-                    r.x < screen.x + screen.w && r.x + r.w > screen.x && r.y < y + h && r.y + r.h > y
-                })
-            }),
+            AutoHide::Touching => self.window_under_bar(mon),
         }
+    }
+
+    /// Viên thuốc Lumina thu nhỏ để không đè lên tab trình duyệt hay thanh tiêu đề của cửa sổ bên dưới.
+    /// Rê chuột vào hoặc có agent đang chờ bạn thì nó mở đủ chữ.
+    pub fn capsule_small(&self, mon: MonitorId) -> bool {
+        self.window_under_bar(mon)
+            && self.lumina_awake != Some(mon)
+            && !self.agent_shown().is_some_and(|(a, _)| is_waiting(a.state))
+    }
+
+    /// Có cửa sổ nào nằm vào dải của thanh trên màn hình này không.
+    fn window_under_bar(&self, mon: MonitorId) -> bool {
+        self.monitors.get(mon).is_some_and(|m| {
+            let screen = m.rect;
+            let h = (self.config.bar_height_reserved() * m.scale).round() as i32;
+            let y = if self.config.bar_below() { screen.y + screen.h - h } else { screen.y };
+            self.state.bar_windows.iter().any(|&(_, _, r)| {
+                r.x < screen.x + screen.w && r.x + r.w > screen.x && r.y < y + h && r.y + r.h > y
+            })
+        })
     }
 
     /// Pill đang thu lại còn một vạch trên màn hình này. Nằm giữa thanh thì thanh hiện là nó hiện theo.
@@ -1891,6 +1908,7 @@ impl App {
             | Event::GitHub(_)
             | Event::Commits(_)
             | Event::Ports(_)
+            | Event::Boards(_)
             | Event::Containers(_)
             | Event::Sites(_)
             | Event::Clips(_)
@@ -3081,6 +3099,8 @@ impl App {
             Action::TreeCreate(name) => self.tree_job(TreeJob::Create(name), fx),
             Action::AgentClick(id) => {
                 self.set_open(None, fx);
+                self.lumina_awake = None;
+                fx.extend(self.agent_window(&id).map(Effect::Activate));
                 fx.push(Effect::OpenAgent(id));
             }
             Action::NoticeSelect(i) => {
@@ -4480,7 +4500,7 @@ impl App {
                 if is_waiting(agent.state) && prev != Some(agent.state) {
                     self.state.pill.push(now, News::AgentWaiting(agent.clone()), focus);
                 } else if is_finished(agent.state) && !prev.is_some_and(is_finished) {
-                    any_finished = true;
+                    any_finished |= !agent.is_build();
                     if !agent.child {
                         self.state.pill.push(now, News::AgentDone(agent.clone()), focus);
                     }
@@ -4495,6 +4515,30 @@ impl App {
 
         self.state.prev_agents = raw.iter().map(|a| (a.id.clone(), a.state)).collect();
         self.agents = Some(filter_agents(raw, self.unix()));
+    }
+
+    /// Agent đáng nhìn nhất lúc này và số agent chưa xong khác. Danh sách đã xếp agent đang chờ bạn lên trước.
+    pub fn agent_now(&self) -> Option<(&Agent, usize)> {
+        let mut busy = self.agents.iter().flatten().filter(|a| !is_finished(a.state) && !a.child);
+        let first = busy.next()?;
+        Some((first, busy.count()))
+    }
+
+    /// Agent hiện trên viên thuốc và pill. Chỉ có ở chế độ Lumina, giao diện gốc giữ ngày giờ ở chỗ này.
+    pub fn agent_shown(&self) -> Option<(&Agent, usize)> {
+        self.config.bar.lumina_reveal.then(|| self.agent_now()).flatten()
+    }
+
+    /// Cửa sổ VS Code hoặc Antigravity đang chứa phiên này. Ưu tiên cửa sổ có tên dự án trên tiêu đề.
+    fn agent_window(&self, id: &str) -> Option<WindowId> {
+        let app = match id.split_once(':')?.0 {
+            "claude" | "codex" | "build" => "visualstudiocode",
+            "antigravity" => "antigravity",
+            _ => return None,
+        };
+        let project = self.agents.iter().flatten().find(|a| a.id == id).map_or("", |a| a.project.as_str());
+        let windows = || self.apps.iter().filter(|e| e.id.to_lowercase().contains(app)).flat_map(|e| &e.windows);
+        windows().find(|w| !project.is_empty() && w.title.contains(project)).or_else(|| windows().next()).map(|w| w.id)
     }
 
     fn prune_old_agents(&mut self) {
@@ -5023,6 +5067,7 @@ mod tests {
             state,
             since,
             child,
+            step: String::new(),
         }
     }
 
@@ -5449,6 +5494,60 @@ mod tests {
         assert_ne!(app.next_wake(0), Some(1000));
         app.config.clock.pattern = "%a %d/%m".into();
         assert_eq!(app.bar_date(), "T5 24/12");
+    }
+
+    #[test]
+    fn agent_now_skips_finished_and_click_opens_its_window() {
+        use crate::data::{AppEntry, AppWindow};
+        let mut app = mk_app();
+        let mut run = mk_agent("claude:r", AgentState::Running, 10_000, false);
+        run.step = "Sửa bar.rs".into();
+        let list = vec![mk_agent("claude:d", AgentState::Done, 10_000, false), run.clone(), mk_agent("antigravity:x", AgentState::Running, 9_000, false)];
+        app.on(0, Msg::Event(Event::Agents(Some(list))));
+        let (top, others) = app.agent_now().unwrap();
+        assert_eq!((top.id.as_str(), others), ("claude:r", 1));
+        assert_eq!(crate::agents::status_line(top, 10_000 + 190), "Sửa bar.rs · 3 phút");
+        let window = |id, title: &str| AppWindow { id, title: title.into(), monitor: 0, minimized: false, active: false, attention: false, used: 0 };
+        app.apps = vec![AppEntry { id: "Microsoft.VisualStudioCode".into(), name: "Code".into(), icon: None,
+            windows: vec![window(1, "khác - Visual Studio Code"), window(2, "a.rs - pilune - Visual Studio Code")] }];
+        // Đưa cửa sổ lên trước rồi mới mở tab của phiên trong cửa sổ đó.
+        let fx = app.on(1, Msg::Do(0, Action::AgentClick("claude:r".into())));
+        let at = |e: &Effect| fx.iter().position(|x| x == e);
+        assert!(at(&Effect::Activate(2)).unwrap() < at(&Effect::OpenAgent("claude:r".into())).unwrap());
+        assert!(app.on(2, Msg::Do(0, Action::AgentClick("antigravity:x".into()))).contains(&Effect::OpenAgent("antigravity:x".into())));
+    }
+
+    #[test]
+    fn lumina_pin_lets_go_when_a_window_is_under_the_bar() {
+        use crate::config::AutoHide;
+        let mut app = mk_app();
+        app.config.bar.lumina_reveal = true;
+        app.config.bar.auto_hide = AutoHide::Always;
+        let window = |y| Msg::Event(Event::BarWindows(vec![(1, false, Rect { x: 2000, y, w: 900, h: 600 })]));
+        app.on(0, window(400));
+        app.on(200, Msg::Do(1, Action::BarPinOpen));
+        app.on(300, Msg::Do(1, Action::BarNear(false)));
+        app.on(5_000, Msg::Event(Event::Wake));
+        assert!(!app.bar_tucked(1), "không đè cửa sổ nào thì vẫn ghim");
+        app.on(6_000, window(0));
+        app.on(6_200, Msg::Event(Event::Wake));
+        app.on(7_000, Msg::Event(Event::Wake));
+        assert!(app.bar_tucked(1) && app.bar_pinned.is_none());
+        // Bấm viên thuốc khi cửa sổ đã ở dưới: mở trong lúc chuột còn ở thanh, rời đi thì thu lại.
+        app.on(8_000, Msg::Do(1, Action::BarPinOpen));
+        app.on(12_000, Msg::Event(Event::Wake));
+        assert!(!app.bar_tucked(1));
+        app.on(12_100, Msg::Do(1, Action::BarNear(false)));
+        app.on(13_000, Msg::Event(Event::Wake));
+        assert!(app.bar_tucked(1));
+        // Viên thuốc thu nhỏ khi đè lên cửa sổ, mở đủ khi rê chuột vào hoặc khi agent chờ bạn.
+        assert!(app.capsule_small(1) && !app.capsule_small(0));
+        app.on(13_100, Msg::Do(1, Action::LuminaWake(true)));
+        assert!(!app.capsule_small(1));
+        app.on(13_200, Msg::Do(1, Action::LuminaWake(false)));
+        assert!(app.capsule_small(1));
+        app.on(13_300, Msg::Event(Event::Agents(Some(vec![mk_agent("claude:a", AgentState::WaitingInput, 10, false)]))));
+        assert!(!app.capsule_small(1));
     }
 
     #[test]

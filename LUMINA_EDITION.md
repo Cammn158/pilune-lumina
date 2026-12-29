@@ -7,9 +7,10 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 1. **Viên Thuốc Nổi Lumina (`lumina-trigger`) & Ấn Bung Từ Từ (Click-to-Bloom)**:
    - Khi thanh thu gọn, thay vì biến mất hoàn toàn thành vạch 2px vô hình, một **viên thuốc nổi bán trong suốt có viền sáng theo chủ đề** nằm tinh tế sát mép giữa màn hình.
    - **Ấn vào nút viên thuốc**: Toàn bộ các cụm trên thanh và Dynamic Pill **từ từ bung toả ra từ tâm viên thuốc** với vật lý lò xo `Windows.UI.Composition` (`LUMINA_BLOOM_SLIDE = 165%`, kết hợp dịch chuyển toả tâm + phóng tỷ lệ `0.86 → 1.0` + mờ dần `0 → 1`) và **ghim giữ thanh mở** để thoải mái thao tác mà không tự tụt mất khi rời chuột.
+   - Khi có cửa sổ nằm dưới thanh (ví dụ đang phóng to), ghim tự nhả: rời chuột là thanh thu lại, không che nút thu nhỏ/phóng to/đóng.
 
 2. **Vuốt Quá Mép Hiện Dần (`Progressive Edge-Swipe Charge`)**:
-   - Đưa chuột lướt sát hoặc ép vào mép màn hình: cảm biến `TIMER_LUMINA_SWIPE` (chỉ thức khi chạm mép, `0%` CPU khi nghỉ) đo độ tiến sát và tốc độ vuốt để nạp năng lượng từ **`0% → 100%`**.
+   - Đưa chuột lướt sát hoặc ép vào **đoạn giữa mép màn hình, quanh viên thuốc** (hai góc không kích hoạt, để bấm nút cửa sổ): cảm biến `TIMER_LUMINA_SWIPE` (chỉ thức khi chạm mép, `0%` CPU khi nghỉ) đo độ tiến sát và tốc độ vuốt để nạp năng lượng từ **`0% → 100%`**.
    - Viên thuốc nổi **giãn rộng dần (`152px → 316px`), trồi dần ra khỏi mép và chạy thanh ánh sáng tiến độ theo thời gian thực**. Đạt `100%`, thanh tự bung mở mượt mà; khi đưa chuột rời đi làm việc khác, thanh tự thu gọn êm trở lại viên thuốc.
 
 3. **Nút Thu Gọn Nhanh (`▴` / `▾`) & Nhấp Đúp Khoảng Trống**:
@@ -18,6 +19,18 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 4. **Tương Thích Windows 10 & Độc Lập Kho Git Cá Nhân**:
    - Thích ứng hoàn chỉnh trên **Windows 10 Enterprise (Build 19042)** với bộ vẽ `D3D_DRIVER_TYPE_WARP` + `Windows.UI.Composition` và biên dịch trực tiếp qua `x86_64-pc-windows-gnu` (Rust + MSYS2 UCRT64).
    - Ngắt cơ chế tự tải bộ cài đè từ `JunnDung/pilune/releases` để bảo vệ bản tuỳ biến riêng.
+
+5. **AI đang chạy tới đâu**: viên thuốc hiện Claude Code, Codex, Antigravity đang làm bước nào và bao lâu. Bấm vào là mở cửa sổ của AI đó, với Claude Code trong VS Code thì mở đúng tab phiên. Pilune chỉ đọc file phiên trên máy, không cần cài hook.
+
+6. **Bàn làm việc nhúng**: bo cắm qua USB (tên chip, cổng COM, chương trình đang dùng) ở trang Cổng dev, báo khi cắm và rút. PlatformIO, ESP-IDF, esptool, Arduino CLI, west, Cargo, CMake và Ninja hiện trên viên thuốc khi chạy quá 6 giây, xong hay lỗi lấy theo mã thoát. Pilune không mở cổng COM, vì mở cổng làm ESP32 khởi động lại.
+
+7. **Không che tab**: có cửa sổ bên dưới thì viên thuốc thu thành một mẩu nhỏ ở mép trên, rê chuột vào mới mở đủ chữ.
+
+8. **Sửa lỗi văng khi chụp màn hình trên Windows 10**: bản dưới Windows 11 chụp bằng DXGI thay cho Windows Graphics Capture.
+
+## Mang sang máy khác
+
+`powershell -File tools\portable.ps1` tạo `dist\Pilune-Lumina.zip`. Sang máy kia, giải nén rồi chạy `CHAY.cmd`.
 
 ## Lệnh điều khiển nhanh (PowerShell)
 

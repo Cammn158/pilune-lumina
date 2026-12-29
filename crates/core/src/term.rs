@@ -254,6 +254,7 @@ mod tests {
             state: AgentState::Running,
             since: 10,
             child: false,
+            step: String::new(),
         };
         tabs.agents(std::slice::from_ref(&a), 0);
         tabs.visible = false;

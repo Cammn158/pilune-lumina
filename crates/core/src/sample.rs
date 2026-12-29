@@ -59,6 +59,7 @@ pub fn app(pic: &dyn Fn(&str) -> Pic) -> App {
         state,
         since: NOW - minutes * 60,
         child: false,
+        step: String::new(),
     };
     let media = Media {
         title: "Jeux de vagues".into(),

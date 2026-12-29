@@ -1,6 +1,6 @@
 //! Đặt thanh, pill, bảng, thẻ và menu vào màn hình. Hàm thuần: cùng trạng thái thì ra cùng danh sách khung.
 
-use pilune_core::t;
+use pilune_core::{t, tf};
 use pilune_core::color::{BLACK, Color, WHITE, adjust_chroma};
 use pilune_core::config::Config;
 use pilune_core::msg::{Action, Card, Menu, Place};
@@ -242,28 +242,71 @@ pub fn tucked_strip(cx: &Cx, screen_w: f32) -> Frame<Action> {
     strip
 }
 
+/// Bề ngang vùng vuốt mép Lumina, ngay quanh viên thuốc. Hai góc để trống cho nút cửa sổ (thu nhỏ, phóng to, đóng).
+const LUMINA_ZONE: f32 = 420.0;
+
+/// Bề ngang viên thuốc khi có agent đang chạy. Giữ cố định để viên thuốc không co giãn theo từng bước.
+const LUMINA_AGENT_W: f32 = 330.0;
+
+/// Vùng vuốt mép Lumina: mép trái và bề ngang.
+pub fn lumina_zone(screen_w: f32) -> (f32, f32) {
+    let w = LUMINA_ZONE.min(screen_w);
+    ((screen_w - w) * 0.5, w)
+}
+
 /// Các khung khi thanh đang thu gọn: ở chế độ Lumina hiện dải cảm biến vuốt mép + nút viên thuốc nổi có thanh tiến độ ánh sáng.
 pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     if !cx.app.config.bar.lumina_reveal {
         return vec![tucked_strip(cx, screen_w)];
     }
-    let mut sensor = edge_strip(cx, screen_w, true);
+    let (zone_x, zone_w) = lumina_zone(screen_w);
+    let mut sensor = edge_strip(cx, zone_w, true);
+    sensor.rect.x = zone_x;
     sensor.enter = Some(Action::LuminaWake(true));
     sensor.leave = Some(Action::LuminaWake(false));
 
     let charge = cx.app.reveal_charge_on(cx.monitor).min(100);
     let t_raw = f32::from(charge) / 100.0;
     let ease = t_raw * t_raw * (3.0 - 2.0 * t_raw);
-    let w = 152.0 + 164.0 * ease;
-    let h = 23.0 + 10.0 * ease;
-    let y = 3.0 + 8.0 * ease;
+    let agent = cx.app.agent_shown();
+    let small = charge == 0 && cx.app.capsule_small(cx.monitor);
+    let rest = match (small, agent) {
+        (true, Some(_)) => 74.0,
+        (true, None) => 44.0,
+        (false, Some(_)) => LUMINA_AGENT_W,
+        (false, None) => 152.0,
+    };
+    let w = rest + (316.0_f32.max(rest) - rest) * ease;
+    // Dòng chữ trên tab trình duyệt bắt đầu ở khoảng 13 px, bản nhỏ dừng trước chỗ đó.
+    let (h, y) = if small { (13.0, 0.0) } else { (23.0 + 10.0 * ease, 3.0 + 8.0 * ease) };
     let rect = at_edge(cx, centered(screen_w, y, (w, h)));
 
     let theme = cx.theme();
     let accent = theme.accent;
     let arrow = if cx.below() { "f-chevron-up" } else { "f-chevron-down" };
 
-    let inner = if charge == 0 {
+    let inner = if small {
+        let mut kids = match agent {
+            Some((a, _)) => vec![
+                view::agent_logo(a, 10.0),
+                text(tf!("{} phút", "{} min", ((cx.app.unix() - a.since) / 60).max(0)), 9.5, 600).color(WHITE.alpha(0.92)),
+            ],
+            None => vec![icon(arrow, 10.0).color(accent)],
+        };
+        if let Some((_, others)) = agent.filter(|a| a.1 > 0) {
+            kids.push(text(format!("+{others}"), 9.5, 600).color(accent));
+        }
+        row(kids).gap(4.0).size(w, h).center()
+    } else if charge == 0 && let Some((agent, others)) = agent {
+        let mut kids = view::pill::agent_status(cx, agent, others, 11.5);
+        kids.push(
+            row([icon(arrow, 12.0).color(accent)])
+                .size(18.0, h)
+                .center()
+                .button(t!("Bung thanh (giữ mở)", "Open the bar (pinned)"), Action::BarPinOpen),
+        );
+        row(kids).gap(8.0).size(w, h).pad(11.0, 0.0, 6.0, 0.0).center()
+    } else if charge == 0 {
         let dot = row([]).size(7.0, 7.0).radius(3.5).bg(accent);
         row([
             dot,
@@ -314,8 +357,9 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         .radius(h * 0.5)
         .hover(accent.alpha(0.24))
         .button(
-            t!("Bấm để bung thanh (giữ mở)", "Click to bloom bar (pin open)"),
-            Action::BarPinOpen,
+            if agent.is_some() { t!("Mở cửa sổ AI đang chạy", "Open the running agent's window") }
+            else { t!("Bấm để bung thanh (giữ mở)", "Click to bloom bar (pin open)") },
+            agent.map_or(Action::BarPinOpen, |(a, _)| Action::AgentClick(a.id.clone())),
         )
         .on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)));
 

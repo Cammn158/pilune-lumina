@@ -301,11 +301,11 @@ struct ProcParams {
     _dll: UNICODE_STRING, _img: UNICODE_STRING, cmd_line: UNICODE_STRING,
 }
 
-fn open_proc(rights: PROCESS_ACCESS_RIGHTS, pid: u32) -> Option<OwnedHandle> {
+pub(crate) fn open_proc(rights: PROCESS_ACCESS_RIGHTS, pid: u32) -> Option<OwnedHandle> {
     // SAFETY: Handle tiến trình thuộc sở hữu riêng của `OwnedHandle`.
     unsafe { OpenProcess(rights, false, pid).ok().map(|h| OwnedHandle::from_raw_handle(h.0)) }
 }
-fn handle_start(h: HANDLE) -> Option<u64> {
+pub(crate) fn handle_start(h: HANDLE) -> Option<u64> {
     let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
     // SAFETY: Handle còn sống, 4 cấu trúc `FILETIME` nằm trên ngăn xếp.
     unsafe { GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).ok()? };
@@ -363,7 +363,7 @@ fn read_proc_info(pid: u32) -> Option<ProcInfo> {
     })
 }
 
-fn process_image(raw: HANDLE) -> Option<String> {
+pub(crate) fn process_image(raw: HANDLE) -> Option<String> {
     let (mut buf, mut len) = (vec![0u16; 512], 512u32);
     // SAFETY: Bộ đệm UTF-16 đủ `len` phần tử cho `QueryFullProcessImageNameW`.
     unsafe { QueryFullProcessImageNameW(raw, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).ok()? };
@@ -414,7 +414,7 @@ fn descendant_handles(root_pid: u32, root_start: u64) -> Vec<OwnedHandle> {
 
 // ---- Phân loại công cụ, dự án, HTTP và Docker ----
 
-fn norm_exe(name: &str) -> String { let s = name.trim().to_ascii_lowercase(); s.strip_suffix(".exe").unwrap_or(&s).to_string() }
+pub(crate) fn norm_exe(name: &str) -> String { let s = name.trim().to_ascii_lowercase(); s.strip_suffix(".exe").unwrap_or(&s).to_string() }
 
 fn is_dev_process(exe_path: &str, extra: &[String]) -> bool {
     let lower = exe_path.to_ascii_lowercase();

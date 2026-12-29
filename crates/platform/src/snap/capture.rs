@@ -248,7 +248,25 @@ pub fn capture_window_wgc(hwnd: HWND) -> Result<Bitmap> {
     capture_item_wgc(&item)
 }
 
+/// Trên Windows 10, WGC ném ngoại lệ C++ từ luồng riêng của Windows và làm sập cả tiến trình, không trả lỗi để bắt.
+fn wgc_safe() -> bool {
+    static SAFE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SAFE.get_or_init(|| {
+        use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlGetVersion(info: *mut OSVERSIONINFOW) -> i32;
+        }
+        let mut info = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+        // SAFETY: `info` đúng kích thước và còn sống đến khi hàm trả về.
+        unsafe { RtlGetVersion(&mut info) == 0 && info.dwBuildNumber >= 22_000 }
+    })
+}
+
 fn capture_monitor_wgc(screen: &Screen) -> Result<Bitmap> {
+    if !wgc_safe() {
+        return Err(Error::from(E_FAIL));
+    }
     ensure_winrt();
     let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
     // SAFETY: `screen.handle` là `HMONITOR` đang hoạt động lấy từ `EnumDisplayMonitors`.
@@ -577,8 +595,22 @@ mod tests {
         unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
     }
 
+    /// Chụp thật mọi màn hình rồi bỏ đi, chỉ để biết không sập: `cargo test -p pilune-platform live_capture -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_capture() {
+        let screens = crate::screens::screens().unwrap();
+        for s in capture_all(&screens, &[]).unwrap() {
+            println!("{:?} {}x{}", s.backend, s.shot.bitmap.w, s.shot.bitmap.h);
+            assert!(s.shot.bitmap.px.iter().any(|&p| p != 0));
+        }
+    }
+
     #[test]
     fn wgc_captures_test_owned_window_and_excludes_pilune_windows() {
+        if !wgc_safe() {
+            return;
+        }
         let win = TestWin::open(200, 140);
         // DWM có thể bỏ qua WM_PAINT ngoài màn hình. Buộc tô hết vùng khách
         // và đẩy lệnh GDI trước khi xin khung đầu tiên, không đoán hạn bằng sleep.

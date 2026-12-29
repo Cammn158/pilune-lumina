@@ -286,6 +286,8 @@ pub struct Agent {
     pub since: Unix,
     /// Do agent khác tạo ra.
     pub child: bool,
+    /// Bước đang làm, ví dụ "Sửa bar.rs". Trống khi nguồn không cho biết.
+    pub step: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -913,6 +915,17 @@ pub struct Port {
     pub place: String,
     /// Trả lời HTTP nên mở được bằng trình duyệt.
     pub web: bool,
+}
+
+/// Bo mạch cắm qua USB và cổng COM của nó.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Board {
+    /// Ví dụ "COM17".
+    pub com: String,
+    /// Tên chip USB, ví dụ "CH343".
+    pub name: String,
+    /// Chương trình đang dùng cổng. Trống khi không biết.
+    pub user: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

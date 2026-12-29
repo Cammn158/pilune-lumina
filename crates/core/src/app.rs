@@ -47,6 +47,9 @@ const APP_KILL_CONFIRM_MS: Ms = 3_000;
 const APP_MENU_POLL_MS: Ms = 1_000;
 const TIMER_OVERDUE_DROP_SECS: Unix = 60;
 const AGENT_RECENT_SECS: Unix = 30 * 60;
+/// Agent xong thì viên thuốc Lumina giữ dấu bấy lâu nếu bạn chưa bấm. Còn agent khác đang chạy thì nhường chỗ sớm hơn.
+const AGENT_DONE_SECS: Unix = 10 * 60;
+const AGENT_DONE_BUSY_SECS: Unix = 2 * 60;
 const AGENT_MAX: usize = 5;
 
 /// Nội dung pill đang hiện. Số ưu tiên theo mục 4.2 của bản thiết kế.
@@ -456,6 +459,8 @@ pub(crate) struct State {
     /// Chuột đang ở thanh hoặc mép của nó. Pill có số riêng là `pill_hovered`.
     bar_near: Option<MonitorId>,
     hidden_once: Option<MonitorId>,
+    /// Agent đã xong mà bạn chưa bấm vào xem, cũ trước mới sau.
+    unseen_done: Vec<String>,
     charge_id: u64,
     lowest_battery: u8,
     /// Lúc thanh tự ẩn hiện ra, và lúc nó trượt đi.
@@ -614,6 +619,7 @@ impl App {
                 tuck_at: None,
                 bar_near: None,
                 hidden_once: None,
+                unseen_done: Vec::new(),
                 charge_id: 0,
                 lowest_battery: 100,
                 bar_windows: vec![],
@@ -934,7 +940,7 @@ impl App {
     }
 
     /// Có cửa sổ nào nằm vào dải của thanh trên màn hình này không.
-    fn window_under_bar(&self, mon: MonitorId) -> bool {
+    pub fn window_under_bar(&self, mon: MonitorId) -> bool {
         self.monitors.get(mon).is_some_and(|m| {
             let screen = m.rect;
             let h = (self.config.bar_height_reserved() * m.scale).round() as i32;
@@ -947,8 +953,19 @@ impl App {
 
     /// Pill đang thu lại còn một vạch trên màn hình này. Nằm giữa thanh thì thanh hiện là nó hiện theo.
     pub fn pill_tucked(&self, mon: MonitorId) -> bool {
+        if self.config.bar.lumina_reveal && self.pill_speaks() { return false; }
         (self.state.hidden_once == Some(mon) && !self.config.pill_apart() && self.bar_tucked(mon))
             || (self.tucked && (self.config.pill_apart() || self.bar_tucked(mon)))
+    }
+
+    /// Pill đang có tin hoặc lời báo cần bạn thấy ngay, kể cả khi thanh đang ẩn.
+    pub fn pill_speaks(&self) -> bool {
+        matches!(self.pill, Pill::Volume(_) | Pill::Said(_) | Pill::DropFile) || self.pill.is_news()
+    }
+
+    /// Chế độ Lumina: thanh ẩn thì viên thuốc nhỏ thay chỗ pill, trừ lúc pill có tin.
+    pub fn pill_replaced(&self, mon: MonitorId) -> bool {
+        self.config.bar.lumina_reveal && !self.config.pill_apart() && self.bar_tucked(mon) && !self.pill_speaks()
     }
 
     /// Pill tự ẩn thì hiện khi có thứ mới, khi đang được dùng, rồi tự thu vào mép cho khỏi che app.
@@ -959,8 +976,7 @@ impl App {
             return;
         }
         let wait = Ms::from(pill.hide_after.clamp(2, 60)) * 1_000;
-        let used = matches!(self.pill, Pill::Volume(_) | Pill::Said(_) | Pill::DropFile)
-            || self.pill.is_news()
+        let used = self.pill_speaks()
             || self.state.pill_hovered.is_some()
             || matches!(
                 self.open,
@@ -2464,6 +2480,7 @@ impl App {
                     }
                 }
             }
+            Action::AgentsSeen => self.state.unseen_done.clear(),
             Action::BarPinOpen => {
                 if self.reveal_charge.len() > mon {
                     self.reveal_charge[mon] = 0;
@@ -2518,7 +2535,7 @@ impl App {
                         match news {
                             News::Code { .. } | News::TimeUp(_) => {}
                             News::AgentWaiting(a) | News::AgentDone(a) => {
-                                fx.push(Effect::OpenAgent(a.id));
+                                self.go_to_agent(a.id, fx);
                             }
                             News::Renewal(id, _) => {
                                 self.edit_plan(mon, id, fx);
@@ -3100,8 +3117,7 @@ impl App {
             Action::AgentClick(id) => {
                 self.set_open(None, fx);
                 self.lumina_awake = None;
-                fx.extend(self.agent_window(&id).map(Effect::Activate));
-                fx.push(Effect::OpenAgent(id));
+                self.go_to_agent(id, fx);
             }
             Action::NoticeSelect(i) => {
                 if let Some(id) = self.reply_id()
@@ -3400,6 +3416,10 @@ impl App {
     pub(crate) fn set_open(&mut self, next: Option<Open>, fx: &mut Vec<Effect>) {
         if matches!(next, Some(Open { place: Place::Panel(Page::Notices), .. })) {
             self.state.pill_unseen.clear();
+        }
+        // Trang này liệt kê đủ agent, mở nó là đã xem.
+        if matches!(next, Some(Open { place: Place::Panel(Page::Agents), .. })) {
+            self.state.unseen_done.clear();
         }
         if !matches!(next,Some(Open{place:Place::Panel(Page::Image),..})){ self.image=None; }
         self.new_todo = None;
@@ -4502,6 +4522,8 @@ impl App {
                 } else if is_finished(agent.state) && !prev.is_some_and(is_finished) {
                     any_finished |= !agent.is_build();
                     if !agent.child {
+                        self.state.unseen_done.retain(|id| *id != agent.id);
+                        self.state.unseen_done.push(agent.id.clone());
                         self.state.pill.push(now, News::AgentDone(agent.clone()), focus);
                     }
                 }
@@ -4513,6 +4535,8 @@ impl App {
             self.state.seen_agents = true;
         }
 
+        // Chạy tiếp hoặc không còn nữa thì hết là "vừa xong".
+        self.state.unseen_done.retain(|id| raw.iter().any(|a| a.id == *id && is_finished(a.state)));
         self.state.prev_agents = raw.iter().map(|a| (a.id.clone(), a.state)).collect();
         self.agents = Some(filter_agents(raw, self.unix()));
     }
@@ -4524,9 +4548,29 @@ impl App {
         Some((first, busy.count()))
     }
 
-    /// Agent hiện trên viên thuốc và pill. Chỉ có ở chế độ Lumina, giao diện gốc giữ ngày giờ ở chỗ này.
+    /// Agent hiện trên viên thuốc và pill: đang chờ bạn, rồi vừa xong mà bạn chưa xem, rồi đang chạy.
+    /// Chỉ có ở chế độ Lumina, giao diện gốc giữ ngày giờ ở chỗ này.
     pub fn agent_shown(&self) -> Option<(&Agent, usize)> {
-        self.config.bar.lumina_reveal.then(|| self.agent_now()).flatten()
+        if !self.config.bar.lumina_reveal { return None; }
+        let now = self.agent_now();
+        if now.is_some_and(|(a, _)| is_waiting(a.state)) { return now; }
+        self.just_done().next().map(|a| (a, now.map_or(0, |(_, others)| others + 1))).or(now)
+    }
+
+    /// Agent vừa xong mà bạn chưa xem, mới nhất trước.
+    pub fn just_done(&self) -> impl Iterator<Item = &Agent> {
+        let keep = if self.agent_now().is_some() { AGENT_DONE_BUSY_SECS } else { AGENT_DONE_SECS };
+        let now = self.unix();
+        self.state.unseen_done.iter().rev()
+            .filter_map(|id| self.agents.iter().flatten().find(|a| a.id == *id))
+            .filter(move |a| now.saturating_sub(a.since) <= keep)
+    }
+
+    /// Đưa cửa sổ của agent lên trước rồi mở phiên của nó. Đã xem thì viên thuốc thôi báo xong.
+    fn go_to_agent(&mut self, id: String, fx: &mut Vec<Effect>) {
+        self.state.unseen_done.retain(|x| *x != id);
+        fx.extend(self.agent_window(&id).map(Effect::Activate));
+        fx.push(Effect::OpenAgent(id));
     }
 
     /// Cửa sổ VS Code hoặc Antigravity đang chứa phiên này. Ưu tiên cửa sổ có tên dự án trên tiêu đề.
@@ -5515,6 +5559,48 @@ mod tests {
         let at = |e: &Effect| fx.iter().position(|x| x == e);
         assert!(at(&Effect::Activate(2)).unwrap() < at(&Effect::OpenAgent("claude:r".into())).unwrap());
         assert!(app.on(2, Msg::Do(0, Action::AgentClick("antigravity:x".into()))).contains(&Effect::OpenAgent("antigravity:x".into())));
+    }
+
+    #[test]
+    fn finished_agent_is_announced_over_a_tucked_bar_and_stays_until_seen() {
+        use crate::config::AutoHide;
+        let mut app = mk_app();
+        app.config.bar.lumina_reveal = true;
+        app.config.bar.auto_hide = AutoHide::Always;
+        let at = app.unix();
+        let list = |s: AgentState, more: bool| {
+            let mut l = vec![mk_agent("claude:a", s, at, false)];
+            if more { l.push(mk_agent("claude:b", AgentState::Running, at, false)); }
+            Msg::Event(Event::Agents(Some(l)))
+        };
+        app.on(0, list(AgentState::Running, false));
+        app.on(1_000, Msg::Event(Event::Wake));
+        assert!(app.bar_tucked(0) && app.pill_replaced(0));
+        // Vừa bấm ✕ thu thanh thì tin vẫn phải hiện.
+        app.state.hidden_once = Some(0);
+        app.on(2_000, list(AgentState::Done, false));
+        assert!(matches!(app.pill, Pill::AgentDone(_)));
+        assert!(app.bar_tucked(0) && !app.pill_replaced(0) && !app.pill_tucked(0));
+        // Tin hết giờ thì viên thuốc quay lại và giữ dấu đã xong.
+        app.on(60_000, Msg::Event(Event::Wake));
+        assert!(!app.pill.is_news() && app.pill_replaced(0));
+        assert_eq!(app.agent_shown().map(|(a, n)| (a.id.as_str(), a.state, n)), Some(("claude:a", AgentState::Done, 0)));
+        // Có agent khác đang chạy thì vẫn báo xong trước, kèm số đang chạy.
+        app.on(61_000, list(AgentState::Done, true));
+        assert_eq!(app.agent_shown().map(|(a, n)| (a.id.as_str(), n)), Some(("claude:a", 1)));
+        app.on(62_000, Msg::Do(0, Action::AgentClick("claude:a".into())));
+        assert_eq!(app.agent_shown().map(|(a, n)| (a.id.as_str(), n)), Some(("claude:b", 0)));
+        // Tắt dấu đã xong mà không mở cửa sổ nào.
+        app.on(62_100, list(AgentState::Running, true));
+        app.on(62_200, list(AgentState::Done, true));
+        assert_eq!(app.just_done().count(), 1);
+        assert!(app.on(62_300, Msg::Do(0, Action::AgentsSeen)).iter().all(|e| !matches!(e, Effect::OpenAgent(_) | Effect::Activate(_))));
+        assert_eq!(app.agent_shown().map(|(a, n)| (a.id.as_str(), n)), Some(("claude:b", 0)));
+        // Xong rồi chạy tiếp thì không còn là vừa xong.
+        app.on(63_000, list(AgentState::Running, false));
+        app.on(64_000, list(AgentState::Done, false));
+        app.on(65_000, list(AgentState::Running, false));
+        assert_eq!(app.agent_shown().map(|(a, _)| a.state), Some(AgentState::Running));
     }
 
     #[test]

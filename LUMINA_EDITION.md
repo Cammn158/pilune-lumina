@@ -11,7 +11,7 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 
 2. **Vuốt Quá Mép Hiện Dần (`Progressive Edge-Swipe Charge`)**:
    - Đưa chuột lướt sát hoặc ép vào **đoạn giữa mép màn hình, quanh viên thuốc** (hai góc không kích hoạt, để bấm nút cửa sổ): cảm biến `TIMER_LUMINA_SWIPE` (chỉ thức khi chạm mép, `0%` CPU khi nghỉ) đo độ tiến sát và tốc độ vuốt để nạp năng lượng từ **`0% → 100%`**.
-   - Viên thuốc nổi **giãn rộng dần (`152px → 316px`), trồi dần ra khỏi mép và chạy thanh ánh sáng tiến độ theo thời gian thực**. Đạt `100%`, thanh tự bung mở mượt mà; khi đưa chuột rời đi làm việc khác, thanh tự thu gọn êm trở lại viên thuốc.
+   - Viên thuốc nổi **giãn rộng dần (tới `316px`), trồi dần ra khỏi mép và chạy thanh ánh sáng tiến độ theo thời gian thực**. Đạt `100%`, thanh tự bung mở mượt mà; khi đưa chuột rời đi làm việc khác, thanh tự thu gọn êm trở lại viên thuốc.
 
 3. **Nút Thu Gọn Nhanh (`▴` / `▾`) & Nhấp Đúp Khoảng Trống**:
    - Ngay đầu ngoài cụm Trạng thái có nút tròn **`▴` / `▾` Thu gọn thanh (Lumina)** (hoặc nhấp đúp vào khoảng trống trên thanh) để hội tụ toàn bộ các cụm xếp gọn trở về viên thuốc nổi bất cứ lúc nào.
@@ -25,6 +25,8 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 6. **Bàn làm việc nhúng**: bo cắm qua USB (tên chip, cổng COM, chương trình đang dùng) ở trang Cổng dev, báo khi cắm và rút. PlatformIO, ESP-IDF, esptool, Arduino CLI, west, Cargo, CMake và Ninja hiện trên viên thuốc khi chạy quá 6 giây, xong hay lỗi lấy theo mã thoát. Pilune không mở cổng COM, vì mở cổng làm ESP32 khởi động lại.
 
 7. **Không che tab**: có cửa sổ bên dưới thì viên thuốc thu thành một mẩu nhỏ ở mép trên, rê chuột vào mới mở đủ chữ.
+
+8. **AI xong thì báo**: tin "Opus đã xong" kèm tên phiên hiện ra cả khi thanh đang ẩn. Hết tin, viên thuốc giữ chữ "đã xong" tối đa 10 phút (2 phút nếu còn AI khác đang chạy). Bấm vào là mở cửa sổ của AI đó, bấm ✕ là tắt chữ mà không mở gì.
 
 8. **Sửa lỗi văng khi chụp màn hình trên Windows 10**: bản dưới Windows 11 chụp bằng DXGI thay cho Windows Graphics Capture.
 

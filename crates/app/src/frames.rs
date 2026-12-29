@@ -1,7 +1,8 @@
 //! Đặt thanh, pill, bảng, thẻ và menu vào màn hình. Hàm thuần: cùng trạng thái thì ra cùng danh sách khung.
 
 use pilune_core::{t, tf};
-use pilune_core::color::{BLACK, Color, WHITE, adjust_chroma};
+use pilune_core::color::{BAD, BLACK, Color, OK, WHITE, adjust_chroma};
+use pilune_core::data::{Agent, AgentState};
 use pilune_core::config::Config;
 use pilune_core::msg::{Action, Card, Menu, Place};
 use pilune_core::settings;
@@ -254,6 +255,42 @@ pub fn lumina_zone(screen_w: f32) -> (f32, f32) {
     ((screen_w - w) * 0.5, w)
 }
 
+/// Viên thuốc lúc không có agent nào.
+fn idle_capsule(cx: &Cx, arrow: &'static str) -> Node<Action> {
+    let accent = cx.theme().accent;
+    row([
+        row([]).size(7.0, 7.0).radius(3.5).bg(accent),
+        text(t!("Pilune · Ấn hoặc vuốt mép", "Pilune · Click or swipe edge"), 11.5, 600).color(WHITE.alpha(0.92)),
+        icon(arrow, 12.0).color(accent),
+    ])
+    .gap(7.0)
+}
+
+/// Viên thuốc nhỏ khi có cửa sổ bên dưới: chỉ vài chữ, rê chuột vào mới mở đủ.
+fn tiny_capsule(cx: &Cx, agent: Option<(&Agent, usize)>, arrow: &'static str) -> Node<Action> {
+    let accent = cx.theme().accent;
+    let Some((a, others)) = agent else { return row([icon(arrow, 10.0).color(accent)]) };
+    let say = |s: String, c: Color| text(s, 9.5, 600).color(c);
+    let mut kids = vec![view::agent_logo(a, 10.0)];
+    let done = cx.app.just_done().count();
+    let finished = matches!(a.state, AgentState::Done | AgentState::Failed);
+    kids.push(match a.state {
+        AgentState::Done if done > 1 => say(tf!("{done} xong", "{done} done"), OK),
+        AgentState::Done => say(t!("xong", "done").into(), OK),
+        AgentState::Failed => say(t!("lỗi", "failed").into(), BAD),
+        _ => match (cx.app.unix() - a.since) / 60 {
+            ..=0 => say(t!("vừa chạy", "just started").into(), WHITE.alpha(0.92)),
+            m @ 1..=59 => say(tf!("{m} phút", "{m} min"), WHITE.alpha(0.92)),
+            m => say(tf!("{} giờ", "{} hr", m / 60), WHITE.alpha(0.92)),
+        },
+    });
+    // "xong +4" dễ đọc thành bốn cái đã xong, nên nói rõ là đang chạy.
+    if others > 0 {
+        kids.push(if finished { say(tf!("{others} chạy", "{others} running"), WHITE.alpha(0.7)) } else { say(format!("+{others}"), accent) });
+    }
+    row(kids).gap(4.0)
+}
+
 /// Các khung khi thanh đang thu gọn: ở chế độ Lumina hiện dải cảm biến vuốt mép + nút viên thuốc nổi có thanh tiến độ ánh sáng.
 pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     if !cx.app.config.bar.lumina_reveal {
@@ -264,17 +301,28 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     sensor.rect.x = zone_x;
     sensor.enter = Some(Action::LuminaWake(true));
     sensor.leave = Some(Action::LuminaWake(false));
+    // Pill đang báo tin ở đúng chỗ này, viên thuốc nhường cho tới khi tin hết giờ.
+    if cx.app.pill_speaks() && !cx.apart() {
+        return vec![sensor];
+    }
 
     let charge = cx.app.reveal_charge_on(cx.monitor).min(100);
     let t_raw = f32::from(charge) / 100.0;
     let ease = t_raw * t_raw * (3.0 - 2.0 * t_raw);
     let agent = cx.app.agent_shown();
     let small = charge == 0 && cx.app.capsule_small(cx.monitor);
-    let rest = match (small, agent) {
-        (true, Some(_)) => 74.0,
-        (true, None) => 44.0,
-        (false, Some(_)) => LUMINA_AGENT_W,
-        (false, None) => 152.0,
+    let arrow = if cx.below() { "f-chevron-up" } else { "f-chevron-down" };
+    let tiny = small.then(|| tiny_capsule(cx, agent, arrow));
+    let rest = match (&tiny, agent) {
+        // Bản nhỏ rộng vừa đủ chữ, để chắn ít tab nhất.
+        (Some(n), _) => (layout(cx.ink, n, f32::INFINITY, 13.0).rect.w + 18.0).max(44.0).ceil(),
+        // Bản đủ chữ co theo nội dung, tính theo nấc để đổi bước không làm nó giật rộng hẹp liên tục.
+        (None, Some((a, others))) => {
+            let kids = row(view::pill::agent_status(cx, a, others, 11.5)).gap(8.0);
+            let need = layout(cx.ink, &kids, f32::INFINITY, 23.0).rect.w + 11.0 + 8.0 + 18.0 + 6.0;
+            ((need / 30.0).ceil() * 30.0).clamp(180.0, LUMINA_AGENT_W)
+        }
+        (None, None) => (layout(cx.ink, &idle_capsule(cx, arrow), f32::INFINITY, 23.0).rect.w + 24.0).ceil(),
     };
     let w = rest + (316.0_f32.max(rest) - rest) * ease;
     // Dòng chữ trên tab trình duyệt bắt đầu ở khoảng 13 px, bản nhỏ dừng trước chỗ đó.
@@ -283,22 +331,14 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
 
     let theme = cx.theme();
     let accent = theme.accent;
-    let arrow = if cx.below() { "f-chevron-up" } else { "f-chevron-down" };
 
-    let inner = if small {
-        let mut kids = match agent {
-            Some((a, _)) => vec![
-                view::agent_logo(a, 10.0),
-                text(tf!("{} phút", "{} min", ((cx.app.unix() - a.since) / 60).max(0)), 9.5, 600).color(WHITE.alpha(0.92)),
-            ],
-            None => vec![icon(arrow, 10.0).color(accent)],
-        };
-        if let Some((_, others)) = agent.filter(|a| a.1 > 0) {
-            kids.push(text(format!("+{others}"), 9.5, 600).color(accent));
-        }
-        row(kids).gap(4.0).size(w, h).center()
+    let inner = if let Some(tiny) = tiny {
+        tiny.size(w, h).center()
     } else if charge == 0 && let Some((agent, others)) = agent {
         let mut kids = view::pill::agent_status(cx, agent, others, 11.5);
+        // Phần chữ chiếm chỗ còn lại và tự cắt bớt, để mũi tên luôn nằm ở mép phải.
+        let main = kids.remove(0).grow();
+        kids.insert(0, main);
         kids.push(
             row([icon(arrow, 12.0).color(accent)])
                 .size(18.0, h)
@@ -307,15 +347,7 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         );
         row(kids).gap(8.0).size(w, h).pad(11.0, 0.0, 6.0, 0.0).center()
     } else if charge == 0 {
-        let dot = row([]).size(7.0, 7.0).radius(3.5).bg(accent);
-        row([
-            dot,
-            text(t!("Pilune · Ấn hoặc vuốt mép", "Pilune · Click or swipe edge"), 11.5, 600).color(WHITE.alpha(0.92)),
-            icon(arrow, 12.0).color(accent),
-        ])
-        .gap(7.0)
-        .size(w, h)
-        .center()
+        idle_capsule(cx, arrow).size(w, h).center()
     } else {
         let track_w = (w - 28.0).max(40.0);
         let fill_w = (track_w * ease).clamp(8.0, track_w);
@@ -357,7 +389,7 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         .radius(h * 0.5)
         .hover(accent.alpha(0.24))
         .button(
-            if agent.is_some() { t!("Mở cửa sổ AI đang chạy", "Open the running agent's window") }
+            if agent.is_some() { t!("Mở cửa sổ của AI này", "Open this agent's window") }
             else { t!("Bấm để bung thanh (giữ mở)", "Click to bloom bar (pin open)") },
             agent.map_or(Action::BarPinOpen, |(a, _)| Action::AgentClick(a.id.clone())),
         )
@@ -545,9 +577,7 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         return vec![start];
     }
     let cx = &cx.for_pill();
-    if cx.app.config.bar.lumina_reveal
-        && !cx.apart()
-        && cx.app.bar_tucked(cx.monitor)
+    if cx.app.pill_replaced(cx.monitor)
         && open_place(cx).is_none()
         && cx.app.terminal_alert.is_none()
     {
@@ -570,6 +600,8 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     }
     let notch = cx.notch();
     let y = cx.bar_gap();
+    // Thanh đang ẩn mà có cửa sổ bên dưới: tin nép sát mép cho khỏi đè xuống thanh địa chỉ.
+    let news_y = if cx.app.config.bar.lumina_reveal && cx.app.bar_tucked(cx.monitor) && cx.app.window_under_bar(cx.monitor) { y.min(2.0) } else { y };
     let mut out = match open_place(cx) {
         Some(Place::Panel(page)) => vec![grown(cx, view::panel(cx, *page), screen_w, y)],
         Some(Place::Chat) => vec![grown(cx, view::ask::panel(cx), screen_w, y)],
@@ -577,7 +609,7 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         _ => {
             let mut body = view::pill_body(cx).wheel(view::bar_wheel);
             let size = layout(cx.ink, &body, screen_w, 100.0).rect;
-            let rect = at_edge(cx, centered(screen_w, y, (size.w, size.h)));
+            let rect = at_edge(cx, centered(screen_w, news_y, (size.w, size.h)));
             let (fill, radius) = lift(&mut body);
             let mut main = frame(Key::of("pill"), rect, body);
             let slide = slide_edge(cx, screen_w, rect);

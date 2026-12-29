@@ -2068,7 +2068,7 @@ impl Shell {
         if m.pill_frames != pill {
             m.pill_frames.clone_from(&pill);
             let tucked = self.app.pill_tucked(i)
-                || (self.app.config.bar.lumina_reveal && !self.app.config.pill_apart() && self.app.bar_tucked(i));
+                || self.app.pill_replaced(i);
             let slide_ms = if self.app.bloom_slow {
                 self.app.config.bar.slide.max(LUMINA_BLOOM_SLIDE)
             } else {
@@ -4375,7 +4375,7 @@ fn tray_agent_face(app: &App) -> TrayAgentFace {
 
 /// Những gì của agent đang hiện trên thanh. Tên việc không hiện ở đó nên không tính.
 fn agent_face(app: &App) -> Option<(pilune_core::data::Agent, usize)> {
-    app.agent_shown().map(|(a, others)| (pilune_core::data::Agent { title: String::new(), ..a.clone() }, others))
+    app.agent_shown().map(|(a, others)| (pilune_core::data::Agent { title: if a.state == pilune_core::data::AgentState::Running { String::new() } else { a.title.clone() }, ..a.clone() }, others))
 }
 
 #[test]
@@ -4387,6 +4387,8 @@ fn running_agent_shows_on_the_tucked_capsule_only_in_lumina() {
     app.bar_up = None;
     assert!(app.agent_now().is_some() && app.agent_shown().is_none());
     app.config.bar.lumina_reveal = true;
+    // Tên phiên đang chạy đổi thì viên thuốc không phải vẽ lại, vì nó chỉ hiện bước đang làm.
+    app.agents.as_mut().unwrap().iter_mut().for_each(|a| a.state = pilune_core::data::AgentState::Running);
     let capsule = |app: &App| frames::tucked_frames(&Cx::new(app, 0, &ink), 1920.).pop().unwrap();
     let busy = capsule(&app);
     let old = tray_agent_face(&app);
@@ -4399,12 +4401,38 @@ fn running_agent_shows_on_the_tucked_capsule_only_in_lumina() {
     app.on(app.now, Msg::Event(Event::BarWindows(vec![(0, true, screen)])));
     app.on(app.now + 1_000, Msg::Event(Event::Wake));
     let small = capsule(&app);
-    assert!(small.rect.w < 80. && small.rect.y + small.rect.h <= 13., "{:?}", small.rect);
+    assert!(small.rect.w < 110. && small.rect.y + small.rect.h <= 13., "{:?}", small.rect);
     app.on(app.now + 1_100, Msg::Do(0, Action::LuminaWake(true)));
     let open = capsule(&app);
-    assert!(open.rect.w > 300.);
-    let texts = format!("{:?}", open.content);
-    assert!(texts.contains("AgentClick") && texts.contains("BarPinOpen"));
+    assert!(open.rect.w >= 180. && open.rect.w > small.rect.w * 1.5, "{:?}", open.rect);
+    // Bấm thử: giữa viên thuốc mở cửa sổ AI, mũi tên ở cuối thì bung thanh.
+    for step in ["Sửa bar.rs", "Chạy lệnh: một câu mô tả rất dài để chắc chắn không còn chỗ trống nào trên viên thuốc nhỏ này"] {
+    app.agents.as_mut().unwrap().iter_mut().for_each(|a| a.step = step.into());
+    let open = capsule(&app);
+    // Viên co theo chữ, nhưng chữ dài mấy cũng không quá 330 px.
+    assert!(open.rect.w <= 330. && (step.len() < 40 || open.rect.w == 330.), "{:?}", open.rect);
+    let laid = pilune_ui::layout(&ink, &open.content, open.rect.w, open.rect.h);
+    let hits = pilune_ui::hit::build(&open.content, &laid, (0., 0.), &HashMap::new());
+    let click = |x: f32| pilune_ui::hit::at(&hits, x, open.rect.h * 0.5).unwrap().on.iter().find(|o| o.0 == pilune_ui::node::Gesture::Click).unwrap().1.clone();
+    let id = app.agent_shown().unwrap().0.id.clone();
+    assert_eq!(click(open.rect.w * 0.3), Action::AgentClick(id));
+    assert_eq!(click(open.rect.w - 15.), Action::BarPinOpen, "{step}");
+    }
+    // Agent xong lúc thanh đang ẩn: pill báo tin hiện ra, viên thuốc nhường chỗ, rồi quay lại với dấu đã xong.
+    app.on(app.now + 1_200, Msg::Do(0, Action::LuminaWake(false)));
+    let mut list = app.agents.clone().unwrap();
+    list.truncate(1);
+    (list[0].state, list[0].since, list[0].child) = (pilune_core::data::AgentState::Running, app.unix(), false);
+    app.on(app.now + 1_300, Msg::Event(Event::Agents(Some(list.clone()))));
+    let shown = |app: &App| (frames::pill(&Cx::new(app, 0, &ink), 1920.).len(), frames::tucked_frames(&Cx::new(app, 0, &ink), 1920.).len());
+    assert_eq!(shown(&app), (0, 2));
+    list[0].state = pilune_core::data::AgentState::Done;
+    app.on(app.now + 1_400, Msg::Event(Event::Agents(Some(list))));
+    assert!(matches!(app.pill, Pill::AgentDone(_)) && app.bar_tucked(0));
+    assert!(shown(&app).0 > 0 && shown(&app).1 == 1);
+    app.on(app.now + 60_000, Msg::Event(Event::Wake));
+    assert_eq!(shown(&app), (0, 2));
+    assert_eq!(app.agent_shown().unwrap().0.state, pilune_core::data::AgentState::Done);
     app.agents = None;
     assert!(capsule(&app).rect.w < busy.rect.w);
 }

@@ -1,0 +1,114 @@
+//! Viên thuốc Lumina và pill báo tin khi thanh đang ẩn, đặt trên nền giả thanh tab trình duyệt.
+//!
+//! `PILUNE_LUMINA=<thư mục>` thì ghi mọi trạng thái ra một PNG để soi bằng mắt.
+use pilune::{frames, view::Cx};
+use pilune_core::app::{App, Pill};
+use pilune_core::color::{Color, WHITE};
+use pilune_core::config::AutoHide;
+use pilune_core::data::{Agent, AgentState, Bitmap, Pic, Tool};
+use pilune_core::msg::{Action, Event, Msg};
+use pilune_core::{lang, sample};
+use pilune_ui::node::{Align, Kind, Node, col, row, stack, text};
+use pilune_ui::{Frame, Ink, layout, paint, save_png};
+use std::sync::Arc;
+
+const W: f32 = 900.;
+const LONG: &str = "Chạy lệnh: Build the interface tests, then run the suites side by side";
+
+fn agent(id: &str, tool: Tool, name: &str, state: AgentState, step: &str, ago: i64, app: &App) -> Agent {
+    Agent {
+        id: id.into(), title: "Nâng cấp panel theo Pi kết hợp Taiji".into(), project: "pilune-khang".into(),
+        tool, name: name.into(), state, step: step.into(), since: app.unix() - ago, ..app.agents.as_ref().unwrap()[0].clone()
+    }
+}
+
+fn base(under: bool) -> App {
+    let mut app = sample::app(&|_| Pic(Arc::new(Bitmap { w: 1, h: 1, px: vec![255; 4] })));
+    app.config.bar.auto_hide = AutoHide::Always;
+    app.config.bar.lumina_reveal = true;
+    app.config.bar.gap = 10;
+    app.config.bar.height = 34;
+    app.bar_up = None;
+    app.pill = Pill::Date;
+    if under {
+        let screen = app.monitors[0].rect;
+        app.on(app.now, Msg::Event(Event::BarWindows(vec![(0, true, screen)])));
+        app.on(app.now + 1_000, Msg::Event(Event::Wake));
+    }
+    app
+}
+
+fn at(x: f32, y: f32, n: Node<Action>) -> Node<Action> {
+    col([row([]).size(1., y), row([row([]).size(x, 1.), n])])
+}
+
+fn strip(ink: &Ink, name: &str, app: &App) -> Node<Action> {
+    let cx = Cx::new(app, 0, ink);
+    let mut all: Vec<Frame<Action>> = frames::pill(&cx, W);
+    all.extend(frames::tucked_frames(&cx, W).into_iter().skip(1));
+    let tabs = row((0..5).map(|i| {
+        row([text(["Taiji - ChatGPT", "Pilune - GitHub", "ESP-IDF docs", "Google Lịch", "YouTube"][i], 12., 400).color(WHITE.alpha(0.85))])
+            .size(170., 34.).pad(12., 0., 8., 0.).align(Align::Center).bg(Color::rgb(0x3c3f45)).radius(9.)
+    }).collect::<Vec<_>>()).gap(6.).pad(6., 6., 0., 0.);
+    let mut kids = vec![tabs];
+    for f in all {
+        let mut n = f.content.size(f.rect.w, f.rect.h);
+        if n.fill.is_none() { n.fill = Some(f.fill); }
+        if n.radius == 0. { n.radius = f.radius[2]; }
+        kids.push(at(f.rect.x, f.rect.y, n));
+    }
+    let scene = stack(kids).size(W, 56.).justify(Align::Start).align(Align::Start).bg(Color::rgb(0x202226));
+    col([text(name.to_owned(), 11., 500).color(WHITE.alpha(0.6)), scene]).gap(3.)
+}
+
+#[test]
+fn every_tucked_state_fits_its_frame() {
+    lang::set_english(false);
+    let ink = Ink::new().unwrap();
+    let run = |a: &App, step: &str, ago| agent("claude:a", Tool::Claude, "Opus", AgentState::Running, step, ago, a);
+    let state = |a: &App, s| agent("claude:a", Tool::Claude, "Opus", s, "", 180, a);
+    let more = |a: &App| [
+        agent("codex:b", Tool::Codex, "GPT-5", AgentState::Running, "Sửa main.cc", 5000, a),
+        agent("antigravity:c", Tool::Antigravity, "Neon", AgentState::Running, "Bước 12", 5000, a),
+    ];
+    let mut out = Vec::new();
+    for under in [false, true] {
+        let tag = if under { "có cửa sổ bên dưới" } else { "màn hình trống" };
+        let mut push = |name: &str, list: &dyn Fn(&App) -> Vec<Agent>| {
+            let mut app = base(under);
+            let list = list(&app);
+            // Đi đúng đường thật: chạy trước, rồi xong.
+            let before: Vec<_> = list.iter().cloned().map(|a| Agent { state: AgentState::Running, ..a }).collect();
+            app.on(app.now + 10, Msg::Event(Event::Agents(Some(before))));
+            app.on(app.now + 20, Msg::Event(Event::Agents(Some(list))));
+            if app.pill.is_news() {
+                out.push(strip(&ink, &format!("{tag} · TIN · {name}"), &app));
+                app.on(app.now + 60_000, Msg::Event(Event::Wake));
+            }
+            out.push(strip(&ink, &format!("{tag} · {name}"), &app));
+        };
+        push("không có AI", &|_| vec![]);
+        push("đang chạy", &|a| vec![run(a, "Sửa bar.rs", 190)]);
+        push("chạy, chữ dài, +2", &|a| { let mut v = vec![run(a, LONG, 4000)]; v.extend(more(a)); v });
+        push("hỏi bạn", &|a| vec![state(a, AgentState::WaitingInput)]);
+        push("đã xong", &|a| vec![state(a, AgentState::Done)]);
+        push("bị lỗi, +2", &|a| { let mut v = vec![agent("claude:a", Tool::Claude, "Opus", AgentState::Failed, "", 5, a)]; v.extend(more(a)); v });
+    }
+    let mut app = base(false);
+    app.pill = Pill::Said("Đã cắm COM17 · CH343".into());
+    out.push(strip(&ink, "cắm mạch", &app));
+    let sheet = col(out).gap(9.).pad(14., 12., 14., 12.).bg(Color::rgb(0x111214));
+    let laid = layout(&ink, &sheet, W + 28., f32::INFINITY);
+    if let Some(dir) = std::env::var_os("PILUNE_LUMINA") {
+        save_png(&paint(&ink, &sheet, &laid, 1.6), &std::path::Path::new(&dir).join("lumina.png")).unwrap();
+    }
+    fn inside(n: &Node<Action>, l: &pilune_ui::Laid) {
+        if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind {
+            for (n, k) in k.iter().zip(&l.kids) {
+                assert!(k.rect.x + k.rect.w <= l.rect.x + l.rect.w + 1., "tràn: {:?} trong {:?}", k.rect, l.rect);
+                inside(n, k);
+            }
+        }
+    }
+    inside(&sheet, &laid);
+}

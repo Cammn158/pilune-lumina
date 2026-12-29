@@ -81,7 +81,7 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
     let pill = if cx.app.pill_visible_on(cx.monitor) { &cx.app.pill } else { &Pill::Date };
     let (name, content, fixed_w, edge) = match pill {
         Pill::Date => match cx.app.agent_shown() {
-            Some((agent, others)) => ("agent", pill_agent_running(cx, agent, others, h), None, None),
+            Some((agent, others)) => ("agent", pill_agent_running(cx, agent, others, h).pad(14.0, 0.0, if show_wait { 24.0 } else { 14.0 }, 0.0), None, None),
             None => ("date", pill_date(cx, h), None, None),
         },
         Pill::Media(media) => {
@@ -90,7 +90,7 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
             ("media", pill_media(cx, media, show_wait, w, h), Some(w), None)
         }
         Pill::AgentWaiting(agent) => ("waiting", pill_agent_waiting(cx, agent, h), None, None),
-        Pill::AgentDone(agent) => ("done", pill_agent_done(agent, h), None, None),
+        Pill::AgentDone(agent) => ("done", pill_agent_done(cx, agent, h).pad(14.0, 0.0, if show_wait { 24.0 } else { 14.0 }, 0.0), None, None),
         Pill::TimeUp(kind) => ("time-up", pill_time_up(cx, *kind, h), None, None),
         Pill::Volume(vol) => ("volume", pill_volume(*vol, h), Some(226.0), None),
         Pill::Said(msg)
@@ -114,7 +114,7 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
             .align(Align::Center);
             ("focus-block", content, Some(max_w), None)
         }
-        Pill::Said(msg) => ("said", pill_said(msg, h), None, None),
+        Pill::Said(msg) => ("said", pill_said(msg, h).pad(14.0, 0.0, if show_wait { 24.0 } else { 14.0 }, 0.0), None, None),
         Pill::Notice(notice) => {
             let w = max_w.min((cx.screen_w() * 0.5).max(180.));
             ("notice", pill_notice(notice, w, h), Some(w), None)
@@ -272,22 +272,45 @@ fn pill_media(cx: &Cx, media: &Media, show_wait: bool, w: f32, h: f32) -> Node<A
 
 /// Agent đang chạy tới đâu: logo, tên, bước đang làm và thời gian.
 pub(crate) fn agent_status(cx: &Cx, agent: &Agent, others: usize, size: f32) -> Vec<Node<Action>> {
-    let waiting = agent.state != AgentState::Running;
-    let line = pilune_core::agents::status_line(agent, cx.app.unix());
-    let main = row([
-        agent_logo(agent, size + 1.5),
-        text(agent.name.clone(), size, 600).color(WHITE),
-        ellipsis(line, size, 500).color(if waiting { WARN } else { WHITE.alpha(0.78) }),
-    ])
+    let tint = match agent.state {
+        AgentState::Running => WHITE.alpha(0.78),
+        AgentState::Done => OK,
+        AgentState::Failed => BAD,
+        _ => WARN,
+    };
+    let mut main = vec![agent_logo(agent, size + 1.5), text(agent.name.clone(), size, 600).color(WHITE)];
+    let finished = matches!(agent.state, AgentState::Done | AgentState::Failed);
+    if agent.state == AgentState::Running {
+        main.push(ellipsis(pilune_core::agents::status_line(agent, cx.app.unix()), size, 500).color(tint));
+    } else {
+        // Chạy nhiều phiên cùng một model thì tên phiên mới cho biết là cái nào.
+        main.push(text(match agent.state {
+            AgentState::Done => t!("đã xong", "finished"),
+            AgentState::Failed => t!("bị lỗi", "failed"),
+            AgentState::WaitingInput => t!("hỏi bạn", "needs input"),
+            _ => t!("chờ duyệt", "needs approval"),
+        }, size, 600).color(tint));
+        main.push(ellipsis(&agent.title, size, 500).color(MUTED));
+    }
+    let main = row(main)
     .gap(size * 0.5)
     .button(tf!("Mở cửa sổ của {}", "Open {}'s window", agent.name), Action::AgentClick(agent.id.clone()));
     let mut kids = vec![main];
+    let more = if finished { cx.app.just_done().count().saturating_sub(1) } else { 0 };
+    if more > 0 {
+        kids.push(text(tf!("+{more} xong", "+{more} done"), size, 600).color(OK)
+            .button(t!("Xem mọi AI", "See every agent"), Action::Open(Place::Panel(Page::Agents))));
+    }
     if others > 0 {
         kids.push(
-            text(format!("+{others}"), size, 600)
+            text(if finished { tf!("{others} đang chạy", "{others} running") } else { format!("+{others}") }, size, 600)
                 .color(MUTED)
                 .button(t!("Xem mọi AI đang chạy", "See every running agent"), Action::Open(Place::Panel(Page::Agents))),
         );
+    }
+    if finished {
+        kids.push(row([icon("f-dismiss", size).color(MUTED)]).size(size + 6.0, size + 8.0).center()
+            .button(t!("Đã biết", "Got it"), Action::AgentsSeen));
     }
     kids
 }
@@ -309,7 +332,7 @@ fn pill_agent_waiting(cx: &Cx, agent: &Agent, h: f32) -> Node<Action> {
     row(kids).h(Len::Px(h)).pad(14.0, 0.0, 5.0, 0.0).gap(9.0)
 }
 
-fn pill_agent_done(agent: &Agent, h: f32) -> Node<Action> {
+fn pill_agent_done(cx: &Cx, agent: &Agent, h: f32) -> Node<Action> {
     let failed = agent.state == AgentState::Failed;
     let lead = if failed {
         tf!("{} bị lỗi", "{} failed", agent.name)
@@ -322,6 +345,8 @@ fn pill_agent_done(agent: &Agent, h: f32) -> Node<Action> {
     }
     if failed {
         kids.push(Node::new(Kind::Space).size(7.0, 7.0).bg(BAD).radius(3.5));
+    } else if cx.app.config.bar.lumina_reveal {
+        kids.push(icon("f-checkmark", 14.0).color(OK));
     }
     row(kids).h(Len::Px(h)).pad(14.0, 0.0, 14.0, 0.0).gap(9.0)
 }

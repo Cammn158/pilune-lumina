@@ -462,6 +462,8 @@ pub enum Action {
     BarSwipe(u8),
     /// Bấm nút nổi Lumina: từ từ bung thanh toả tâm và ghim giữ mở.
     BarPinOpen,
+    /// Đã biết các agent vừa xong, viên thuốc thôi báo mà không mở cửa sổ nào.
+    AgentsSeen,
     /// Bấm nút thu gọn Lumina trên thanh: xếp gọn mọi cụm và pill về viên thuốc nổi.
     BarCollapse,
     BlankBar(bool),

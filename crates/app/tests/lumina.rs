@@ -78,7 +78,7 @@ fn every_tucked_state_fits_its_frame() {
             let mut app = base(under);
             let list = list(&app);
             // Đi đúng đường thật: chạy trước, rồi xong.
-            let before: Vec<_> = list.iter().cloned().map(|a| Agent { state: AgentState::Running, ..a }).collect();
+            let before: Vec<_> = list.iter().cloned().map(|a| Agent { state: AgentState::Running, since: a.since - 750, ..a }).collect();
             app.on(app.now + 10, Msg::Event(Event::Agents(Some(before))));
             app.on(app.now + 20, Msg::Event(Event::Agents(Some(list))));
             if app.pill.is_news() {
@@ -111,4 +111,41 @@ fn every_tucked_state_fits_its_frame() {
         }
     }
     inside(&sheet, &laid);
+}
+
+/// Trang Agent và trang Cổng dev với dữ liệu giống máy thật.
+#[test]
+fn agent_and_board_pages() {
+    use pilune_core::{app::Open, data::Board, msg::{Page, Place}};
+    lang::set_english(false);
+    let ink = Ink::new().unwrap();
+    let mut app = base(false);
+    let first = vec![
+        agent("claude:a", Tool::Claude, "Opus", AgentState::WaitingInput, "", 40, &app),
+        agent("claude:b", Tool::Claude, "Opus", AgentState::Running, LONG, 4000, &app),
+        agent("antigravity:c", Tool::Antigravity, "Neon", AgentState::Running, "Bước 12 · Chạy lệnh", 200, &app),
+        agent("claude:d", Tool::Claude, "Opus", AgentState::Running, "", 1200, &app),
+        Agent { title: "Nạp esp32s3 · COM17".into(), project: String::new(), ..agent("build:1:1", Tool::Other, "PlatformIO", AgentState::Running, "Đang nạp", 20, &app) },
+    ];
+    let mut then = first.clone();
+    (then[3].state, then[3].since) = (AgentState::Done, app.unix() - 100);
+    then.push(agent("codex:e", Tool::Codex, "GPT-5", AgentState::Failed, "", 600, &app));
+    app.on(app.now + 10, Msg::Event(Event::Agents(Some(first))));
+    app.on(app.now + 20, Msg::Event(Event::Agents(Some(then))));
+    app.on(app.now + 30, Msg::Event(Event::Boards(vec![
+        Board { com: "COM17".into(), name: "CH343".into(), user: "esptool".into() },
+        Board { com: "COM5".into(), name: "ESP32-S3 USB JTAG/serial debug unit".into(), user: String::new() },
+    ])));
+    let mut out = Vec::new();
+    for page in [Page::Home, Page::Agents, Page::Ports] {
+        app.open = Some(Open { monitor: 0, place: Place::Panel(page), held: true });
+        let f = frames::pill(&Cx::new(&app, 0, &ink), W).remove(0);
+        assert!(f.rect.w > 200. && f.rect.h > 100.);
+        out.push(f.content.size(f.rect.w, f.rect.h).bg(Color::rgb(0x17120f)));
+    }
+    if let Some(dir) = std::env::var_os("PILUNE_LUMINA") {
+        let sheet = row(out).gap(14.).pad(14., 14., 14., 14.).align(Align::Start).bg(Color::rgb(0x33363c));
+        let laid = layout(&ink, &sheet, f32::INFINITY, f32::INFINITY);
+        save_png(&paint(&ink, &sheet, &laid, 1.4), &std::path::Path::new(&dir).join("trang.png")).unwrap();
+    }
 }

@@ -1038,7 +1038,9 @@ fn tile_agents(agents: &[Agent]) -> Node<Action> {
     let running = agents.iter().filter(|a| a.state == AgentState::Running).count();
 
     let right = if waiting > 0 {
-        Some(tf!("{waiting} chờ duyệt", "{waiting} pending"))
+        // Chỉ toàn câu hỏi thì không có gì để duyệt.
+        let approve = agents.iter().any(|a| a.state == AgentState::WaitingCommand);
+        Some(if approve { tf!("{waiting} chờ duyệt", "{waiting} pending") } else { tf!("{waiting} hỏi bạn", "{waiting} asking you") })
     } else if running > 0 {
         Some(tf!("{running} đang chạy", "{running} running"))
     } else if !agents.is_empty() {
@@ -1373,7 +1375,9 @@ fn page_agents(cx: &Cx, max_h: f32) -> Node<Action> {
         items.push(text(t!("Đang chạy", "Running"), 13.0, 600).color(MUTED));
         items.push(Node::new(Kind::Space).size(1.0, 7.0));
         for a in running {
-            items.push(agent_list_row(cx, a, short_ago(a.since, now)));
+            // "vừa xong" ở mục đang chạy thì đọc thành nghĩa ngược lại.
+            let time = if now - a.since < 60 { t!("vừa chạy", "just started").into() } else { short_ago(a.since, now) };
+            items.push(agent_list_row(cx, a, time));
         }
     }
 

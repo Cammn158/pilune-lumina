@@ -343,6 +343,9 @@ fn pill_agent_done(cx: &Cx, agent: &Agent, h: f32) -> Node<Action> {
     if !agent.title.is_empty() {
         kids.push(ellipsis(&agent.title, 14.5, 500).color(MUTED));
     }
+    if !agent.step.is_empty() && !failed {
+        kids.push(text(agent.step.clone(), 13.0, 500).color(WHITE.alpha(0.55)));
+    }
     if failed {
         kids.push(Node::new(Kind::Space).size(7.0, 7.0).bg(BAD).radius(3.5));
     } else if cx.app.config.bar.lumina_reveal {

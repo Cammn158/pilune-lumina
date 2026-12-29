@@ -27,6 +27,16 @@ pub fn status_line(a: &Agent, now: Unix) -> String {
     }
 }
 
+/// Agent đã chạy bao lâu, ví dụ `chạy 12 phút`.
+pub fn spent(secs: Unix) -> String {
+    match (secs / 3600, secs / 60 % 60) {
+        (0, 0) => crate::tf!("chạy {secs} giây", "ran {secs} sec"),
+        (0, m) => crate::tf!("chạy {m} phút", "ran {m} min"),
+        (h, 0) => crate::tf!("chạy {h} giờ", "ran {h} hr"),
+        (h, m) => crate::tf!("chạy {h} giờ {m} phút", "ran {h} hr {m} min"),
+    }
+}
+
 /// Đổi định danh nguồn và tên model thành công cụ + tên ngắn hiển thị trên giao diện.
 /// Ví dụ: `("antigravity_2", "gemini-4-neon")` → `(Tool::Antigravity, "Neon")`.
 pub fn display(instance: &str, model: &str) -> (Tool, String) {

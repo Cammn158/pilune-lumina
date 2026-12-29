@@ -50,7 +50,8 @@ const AGENT_RECENT_SECS: Unix = 30 * 60;
 /// Agent xong thì viên thuốc Lumina giữ dấu bấy lâu nếu bạn chưa bấm. Còn agent khác đang chạy thì nhường chỗ sớm hơn.
 const AGENT_DONE_SECS: Unix = 10 * 60;
 const AGENT_DONE_BUSY_SECS: Unix = 2 * 60;
-const AGENT_MAX: usize = 5;
+/// Đủ cho nhiều phiên AI cộng các lượt build cùng lúc. Agent đã xong xếp cuối nên giới hạn thấp là mất tin báo xong.
+const AGENT_MAX: usize = 24;
 
 /// Nội dung pill đang hiện. Số ưu tiên theo mục 4.2 của bản thiết kế.
 #[derive(Clone, Debug, PartialEq)]
@@ -485,6 +486,8 @@ pub(crate) struct State {
     tray_kill_until: Option<Ms>,
     seen_agents: bool,
     prev_agents: HashMap<String, AgentState>,
+    /// Lúc agent bắt đầu lượt đang chạy, để khi xong nói được nó chạy bao lâu.
+    agent_began: HashMap<String, Unix>,
     armed_resets: Vec<(Tool, Unix)>,
     idle_quota_at: Ms,
     clean_done_until: Option<Ms>,
@@ -642,6 +645,7 @@ impl App {
                 tray_kill_until: None,
                 seen_agents: false,
                 prev_agents: HashMap::new(),
+                agent_began: HashMap::new(),
                 armed_resets: Vec::new(),
                 idle_quota_at: IDLE_QUOTA_MS,
                 clean_done_until: None,
@@ -4491,14 +4495,25 @@ impl App {
     }
 
     fn on_agents(&mut self, now: Ms, opt: Option<Vec<Agent>>, fx: &mut Vec<Effect>) {
-        let Some(raw) = opt else {
+        let Some(mut raw) = opt else {
             self.agents = None;
             self.waiting = false;
             self.state.seen_agents = false;
             self.state.prev_agents.clear();
+            self.state.agent_began.clear();
             self.state.pill.clear_waiting_agents(now, self.is_focus());
             return;
         };
+
+        for a in &mut raw {
+            if a.state == AgentState::Running {
+                self.state.agent_began.insert(a.id.clone(), a.since);
+            } else if is_finished(a.state) && !a.is_build() && a.step.is_empty()
+                && let Some(&began) = self.state.agent_began.get(&a.id) && a.since > began {
+                a.step = crate::agents::spent(a.since - began);
+            }
+        }
+        self.state.agent_began.retain(|id, _| raw.iter().any(|a| a.id == *id));
 
         let focus = self.is_focus();
         self.waiting = raw.iter().any(|a| is_waiting(a.state));
@@ -5562,6 +5577,39 @@ mod tests {
     }
 
     #[test]
+    fn many_running_agents_do_not_push_out_the_finished_one() {
+        let mut app = mk_app();
+        app.config.bar.lumina_reveal = true;
+        let at = app.unix();
+        let list = |s| {
+            let mut l: Vec<_> = (0..9).map(|i| mk_agent(&format!("claude:{i}"), AgentState::Running, at, false)).collect();
+            l.push(mk_agent("codex:x", s, at, false));
+            Msg::Event(Event::Agents(Some(l)))
+        };
+        app.on(0, list(AgentState::Running));
+        assert_eq!(app.agent_now().unwrap().1, 9);
+        app.on(1_000, list(AgentState::Done));
+        assert_eq!(app.agent_shown().map(|(a, n)| (a.id.as_str(), n)), Some(("codex:x", 9)));
+    }
+
+    #[test]
+    fn finished_agent_says_how_long_it_ran() {
+        let mut app = mk_app();
+        let at = app.unix();
+        let list = |s, since| Msg::Event(Event::Agents(Some(vec![mk_agent("claude:a", s, since, false)])));
+        // Pilune mở lên mới thấy nó đã xong thì không biết chạy bao lâu, nên không nói.
+        app.on(0, list(AgentState::Done, at));
+        assert_eq!(app.agents.as_ref().unwrap()[0].step, "");
+        app.on(1_000, list(AgentState::Running, at));
+        app.on(2_000, list(AgentState::Done, at + 750));
+        assert!(matches!(&app.pill, Pill::AgentDone(a) if a.step == "chạy 12 phút"));
+        // Lượt đọc sau vẫn giữ.
+        app.on(3_000, list(AgentState::Done, at + 750));
+        assert_eq!(app.agents.as_ref().unwrap()[0].step, "chạy 12 phút");
+        assert_eq!([crate::agents::spent(40), crate::agents::spent(3_600), crate::agents::spent(7_500)], ["chạy 40 giây", "chạy 1 giờ", "chạy 2 giờ 5 phút"]);
+    }
+
+    #[test]
     fn finished_agent_is_announced_over_a_tucked_bar_and_stays_until_seen() {
         use crate::config::AutoHide;
         let mut app = mk_app();
@@ -6303,7 +6351,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_list_filters_30min_sorts_waiting_first_and_limits_to_5() {
+    fn agent_list_filters_30min_sorts_waiting_first_and_is_capped() {
         let mut app = mk_app(); // unix = 10_000
         app.on(
             0,
@@ -6319,7 +6367,10 @@ mod tests {
         );
         let list = app.agents.as_ref().expect("agents list");
         let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, vec!["wait2", "wait1", "run2", "run1", "fail_recent"]);
+        assert_eq!(ids, vec!["wait2", "wait1", "run2", "run1", "fail_recent", "done_recent"]);
+        let many = (0..AGENT_MAX + 9).map(|i| mk_agent(&format!("r{i}"), AgentState::Running, 9_999, false)).collect();
+        app.on(1, Msg::Event(Event::Agents(Some(many))));
+        assert_eq!(app.agents.as_ref().unwrap().len(), AGENT_MAX);
     }
 
     // ---- Thông báo ----

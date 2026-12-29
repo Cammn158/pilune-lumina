@@ -1,8 +1,6 @@
 name: Website
+# Trang giới thiệu là của Pilune gốc, repo này không bật GitHub Pages nên chỉ chạy khi bấm tay.
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", "docs/**", "*.md", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 concurrency:

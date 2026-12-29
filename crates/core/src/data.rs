@@ -286,7 +286,7 @@ pub struct Agent {
     pub since: Unix,
     /// Do agent khác tạo ra.
     pub child: bool,
-    /// Bước đang làm, ví dụ "Sửa bar.rs". Trống khi nguồn không cho biết.
+    /// Bước đang làm, ví dụ "Sửa bar.rs". Xong rồi thì là thời gian đã chạy. Trống khi không biết.
     pub step: String,
 }
 

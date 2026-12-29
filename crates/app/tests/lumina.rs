@@ -22,8 +22,13 @@ fn agent(id: &str, tool: Tool, name: &str, state: AgentState, step: &str, ago: i
     }
 }
 
+fn sample_app() -> App {
+    sample::app(&|_| Pic(Arc::new(Bitmap { w: 1, h: 1, px: vec![255; 4] })))
+}
+
 fn base(under: bool) -> App {
-    let mut app = sample::app(&|_| Pic(Arc::new(Bitmap { w: 1, h: 1, px: vec![255; 4] })));
+    let mut app = sample_app();
+    app.media = None;
     app.config.bar.auto_hide = AutoHide::Always;
     app.config.bar.lumina_reveal = true;
     app.config.bar.gap = 10;
@@ -37,6 +42,16 @@ fn base(under: bool) -> App {
         app.on(app.now + 1_000, Msg::Event(Event::Wake));
     }
     app
+}
+
+/// Cho phát một bài đã có lời, đang ở câu thứ hai. `words` rỗng là không tìm thấy lời.
+fn play(app: &mut App, title: &str, words: &str) {
+    use pilune_core::{data::Media, lyrics};
+    let m = Media { title: title.into(), artist: "RPT MCK".into(), playing: true, position: 5_000, at: app.now, length: 196_000, ..sample_app().media.unwrap() };
+    let key = lyrics::track_key(&m).unwrap();
+    app.on(app.now, Msg::Event(Event::Media(Some(m))));
+    let found = (!words.is_empty()).then(|| lyrics::parse_lrc(&format!("[00:01.00]Ừ\n[00:04.00]{words}\n[00:09.00]Câu kế tiếp của bài hát này")));
+    app.on(app.now, Msg::Event(Event::Lyrics(key, found)));
 }
 
 fn at(x: f32, y: f32, n: Node<Action>) -> Node<Action> {
@@ -112,6 +127,26 @@ fn every_tucked_state_fits_its_frame() {
         app.on(app.now + 10, Msg::Event(Event::Agents(Some(list))));
         out.push(strip(&ink, "như trên, có AI đang chạy", &app));
     }
+    // Nhạc: có lời, chưa có lời, tên rất dài, có AI chạy cùng, AI vừa xong thì nhường chỗ.
+    for under in [false, true] {
+        let tag = if under { "có cửa sổ bên dưới" } else { "màn hình trống" };
+        for (name, title, words, ai) in [
+            ("nhạc có lời", "IDK", "Đôi khi anh không biết phải nói gì với em", 0),
+            ("câu rất dài, có 3 AI chạy", "IDK", LONG, 3),
+            ("nhạc chưa có lời", "IDK", "", 0),
+            ("video tên dài, có AI chạy", LONG, "", 1),
+        ] {
+            let mut app = base(under);
+            let mut list = vec![run(&app, "Sửa bar.rs", 190)];
+            list.extend(more(&app));
+            list.truncate(ai);
+            app.agents = None;
+            play(&mut app, title, words);
+            app.on(app.now + 5, Msg::Event(Event::Agents(Some(list))));
+            assert!(app.capsule_song().is_some());
+            out.push(strip(&ink, &format!("{tag} · {name}"), &app));
+        }
+    }
     let mut app = base(false);
     app.pill = Pill::Said("Đã cắm COM17 · CH343".into());
     out.push(strip(&ink, "cắm mạch", &app));
@@ -165,10 +200,43 @@ fn nothing_covers_the_close_button_in_the_middle() {
     boxes(&app);
     app.on(app.now + 40, Msg::Do(0, Action::BarSwipe(0)));
     app.on(app.now + 50, Msg::Do(0, Action::LuminaWake(false)));
+    // Có nhạc cũng vậy, cả bản nhỏ lẫn bản đủ chữ.
+    play(&mut app, "IDK", LONG);
+    let small = boxes(&app);
+    app.on(app.now + 10, Msg::Do(0, Action::LuminaWake(true)));
+    let open = boxes(&app);
+    assert!(open.w > small.w && open.x <= small.x && open.x + open.w >= small.x + small.w);
+    app.on(app.now + 10, Msg::Do(0, Action::LuminaWake(false)));
     let done = list(&app, AgentState::Done);
     app.on(app.now + 60, done);
     assert!(app.pill.is_news());
     boxes(&app);
+}
+
+/// Đang hát thì đổi câu không làm viên thuốc đổi bề rộng, và nó không rộng quá chỗ chừa cho nó.
+#[test]
+fn singing_keeps_the_capsule_steady() {
+    lang::set_english(false);
+    let ink = Ink::new().unwrap();
+    for under in [false, true] {
+        let mut app = base(under);
+        let [ask, back] = [AgentState::WaitingInput, AgentState::Running].map(|s| vec![agent("claude:a", Tool::Claude, "Opus", s, "", 5, &app)]);
+        app.agents = None;
+        play(&mut app, "IDK", LONG);
+        let capsule = |app: &App| frames::tucked_frames(&Cx::new(app, 0, &ink), 1920.).pop().unwrap();
+        let first = capsule(&app);
+        assert_eq!(app.current_lyric(), Some(LONG));
+        app.on(app.now + 5_000, Msg::Event(Event::Wake));
+        assert_eq!(app.current_lyric(), Some("Câu kế tiếp của bài hát này"));
+        let next = capsule(&app);
+        assert!(first != next && first.rect == next.rect, "{:?} rồi {:?}", first.rect, next.rect);
+        assert!(first.rect.w <= if under { 280. } else { 370. }, "{:?}", first.rect);
+        // AI cần bạn thì viên thuốc nói về AI trước, trả lời xong thì quay lại bài hát.
+        app.on(app.now + 10, Msg::Event(Event::Agents(Some(ask))));
+        assert!(app.capsule_song().is_none());
+        app.on(app.now + 20, Msg::Event(Event::Agents(Some(back))));
+        assert!(app.capsule_song().is_some());
+    }
 }
 
 /// Trang Agent và trang Cổng dev với dữ liệu giống máy thật.

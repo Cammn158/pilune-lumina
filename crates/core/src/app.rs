@@ -1063,12 +1063,23 @@ impl App {
         self.lyrics.get(&key)?.as_ref()?.line_at(pos)
     }
 
-    /// Bài đang phát có lời, kể cả lúc đang dạo nhạc. Video thì không tính.
-    fn song_has_lyrics(&self) -> bool {
+    /// Bài viên thuốc Lumina đang hiện. Agent chờ bạn hoặc vừa xong thì được nói trước.
+    pub fn capsule_song(&self) -> Option<&Media> {
+        let quiet = self.agent_shown().is_none_or(|(a, _)| a.state == AgentState::Running);
+        self.media.as_ref().filter(|m| m.playing && quiet && self.config.bar.lumina_reveal && !m.title.trim().is_empty())
+    }
+
+    /// Đã tải được lời cho bài đang phát, có mốc thời gian hay không.
+    pub fn lyrics_found(&self) -> bool {
         self.config.music.lyrics
-            && self.media.as_ref().filter(|m| !m.video).and_then(lyrics::track_key)
+            && self.media.as_ref().and_then(lyrics::track_key)
                 .and_then(|key| self.lyrics.get(&key)?.as_ref())
                 .is_some_and(|l| !l.lines.is_empty())
+    }
+
+    /// Bài đang phát có lời, kể cả lúc đang dạo nhạc. Video thì không tính.
+    fn song_has_lyrics(&self) -> bool {
+        self.lyrics_found() && self.media.as_ref().is_some_and(|m| !m.video)
     }
 
     /// Câu quyết định bề rộng pill lúc đang có lời, xem [`LyricsState::typical_long_line`]. Đoạn dạo dài thì `None`.
@@ -1152,7 +1163,9 @@ impl App {
     }
 
     fn lyric_screen(&self, mon: MonitorId) -> bool {
-        !self.fullscreen.get(mon).copied().unwrap_or(false) && !self.pill_tucked(mon) && self.has_bar(mon)
+        // Thanh Lumina thu lại thì viên thuốc vẫn hiện lời thay cho pill.
+        !self.fullscreen.get(mon).copied().unwrap_or(false)
+            && (!self.pill_tucked(mon) || self.pill_replaced(mon)) && self.has_bar(mon)
     }
 
     /// Tách hai nơi hiện lời vì bảng có thể mở trên một màn hình, pill vẫn ở màn hình kia.
@@ -1168,6 +1181,7 @@ impl App {
             match self.open.as_ref().filter(|o| o.monitor == mon).map(|o| &o.place) {
                 Some(p) if self.shows_lyrics(p) => page = true,
                 Some(Place::Panel(_) | Place::Chat | Place::Start) => {}
+                _ if self.pill_replaced(mon) => pill |= self.capsule_song().is_some(),
                 _ => pill |= self.terminal_alert.is_none() && matches!(self.pill, Pill::Media(_)),
             }
         }
@@ -5384,6 +5398,33 @@ mod tests {
             app.on(10, Msg::Do(0, Action::PillClick));
             assert_eq!(app.lyrics_open(), wants, "{name}");
             assert!(app.open.is_some() && (wants || app.page_index() == 0), "{name}");
+        }
+    }
+
+    /// Thanh thu lại thì chỉ còn viên thuốc, nó vẫn phải có lời và đổi câu đúng lúc.
+    #[test]
+    fn tucked_lumina_capsule_still_gets_lyrics() {
+        use crate::config::AutoHide;
+        for stay in [true, false] {
+            let mut app = mk_app();
+            app.monitors = vec![MonitorInfo { rect: Rect { x: 0, y: 0, w: 1920, h: 1080 }, scale: 1.0, hz: 60 }];
+            app.config.bar.auto_hide = AutoHide::Always;
+            app.config.bar.lumina_reveal = true;
+            app.config.pill.stay_for_music = stay;
+            app.on(0, Msg::Event(Event::Wake));
+            app.on(100_000, Msg::Event(Event::Wake));
+            assert!(app.pill_replaced(0) && app.tucked, "pill đã thu vào mép");
+            let m = Media { position: 0, at: 100_000, length: 200_000, video: true, ..mk_media(true) };
+            let key = lyrics::track_key(&m).unwrap();
+            let fx = app.on(100_000, Msg::Event(Event::Media(Some(m))));
+            assert!(fx.contains(&Effect::FetchLyrics(key.clone())), "phải hỏi lời khi thanh đang thu");
+            assert!(app.capsule_song().is_some());
+            let fx = app.on(100_000, Msg::Event(Event::Lyrics(key, Some(lyrics::parse_lrc("[00:03.00]A\n[00:05.00]B")))));
+            assert!(wakes(&fx).contains(&Some(103_000)), "phải tự dậy đúng câu: {:?}", wakes(&fx));
+            app.on(103_000, Msg::Event(Event::Wake));
+            assert_eq!(app.current_lyric(), Some("A"));
+            app.config.bar.lumina_reveal = false;
+            assert!(app.capsule_song().is_none(), "không phải Lumina thì không có viên thuốc");
         }
     }
 

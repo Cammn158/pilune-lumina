@@ -1240,7 +1240,10 @@ impl Shell {
                     && let Some(lyrics) = quiet.and_then(|q| q.lyric_only(&self.app, &effects))
                     && (old_sample == self.app.sample || self.refresh_sample())
                 {
-                    if lyrics {
+                    // Viên thuốc nằm trong cửa sổ thanh, nên đổi câu trên đó phải dựng cả thanh.
+                    if lyrics && (0..self.monitors.len()).any(|i| self.bar_visible(i) && self.app.pill_replaced(i)) {
+                        self.render();
+                    } else if lyrics {
                         for i in 0..self.monitors.len() {
                             if self.bar_visible(i) && !self.app.pill_tucked(i) { self.render_pill(i); }
                         }
@@ -4390,6 +4393,8 @@ fn running_agent_shows_on_the_tucked_capsule_only_in_lumina() {
     let mut app = sample::app(&|_| Pic(Arc::new(Bitmap { w: 1, h: 1, px: vec![255; 4] })));
     app.config.bar.auto_hide = AutoHide::Always;
     app.bar_up = None;
+    // Có nhạc thì bước của agent nhường chỗ cho bài hát.
+    app.media = None;
     assert!(app.agent_now().is_some() && app.agent_shown().is_none());
     app.config.bar.lumina_reveal = true;
     // Tên phiên đang chạy đổi thì viên thuốc không phải vẽ lại, vì nó chỉ hiện bước đang làm.
@@ -4633,6 +4638,7 @@ fn wave_visible(app: &App, i: MonitorId, bar: bool) -> bool {
         && !app.reduced_motion
         && bar
         && !app.pill_tucked(i)
+        && !app.pill_replaced(i)
         && app.terminal_alert.is_none()
         && !app.open.as_ref().is_some_and(|o| {
             o.monitor == i && matches!(o.place, Place::Start | Place::Chat | Place::Panel(_))

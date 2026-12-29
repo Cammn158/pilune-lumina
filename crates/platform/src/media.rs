@@ -25,6 +25,13 @@ const POSITION_DRIFT_MS: Ms = 300;
 const SETTLE_MS: Ms = 1_000;
 /// Nhạc vừa tạm dừng vẫn giữ chỗ chừng này trước khi nhường cho video đang phát.
 const PAUSE_HOLD_MS: Ms = 60_000;
+/// Có máy Windows 10 không hề báo khi nhạc bật, đổi bài hay dừng, và danh sách phiên đã xin thì đứng yên mãi. Lúc đó
+/// phải tự xin lại danh sách, mỗi lần chừng 2 ms.
+const ASK_PLAYING: Duration = Duration::from_secs(1);
+const ASK_IDLE: Duration = Duration::from_secs(2);
+/// Windows đã từng báo thì chỉ xem lại thưa, phòng khi nó thôi báo.
+const ASK_HEARD: Duration = Duration::from_secs(15);
+
 /// Giới hạn dung lượng ảnh bìa tải vào RAM để tránh app gửi luồng quá lớn.
 const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
 
@@ -106,6 +113,27 @@ struct ManagerSub {
     sessions_tok: Option<i64>,
 }
 
+impl ManagerSub {
+    fn open(tx: &mpsc::Sender<Cmd>) -> Option<Self> {
+        let manager = SessionManager::RequestAsync().ok()?.join().ok()?;
+        let tx_cur = tx.clone();
+        let current_tok = manager
+            .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = tx_cur.send(Cmd::Signal(Signal::Session));
+                Ok(())
+            }))
+            .ok();
+        let tx_ses = tx.clone();
+        let sessions_tok = manager
+            .SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = tx_ses.send(Cmd::Signal(Signal::Session));
+                Ok(())
+            }))
+            .ok();
+        Some(Self { manager, current_tok, sessions_tok })
+    }
+}
+
 impl Drop for ManagerSub {
     fn drop(&mut self) {
         if let Some(tok) = self.current_tok {
@@ -119,6 +147,8 @@ impl Drop for ManagerSub {
 
 struct BoundSession {
     session: Session,
+    /// Xin lại danh sách thì cùng một phiên cũng ra đối tượng khác, nên phải nhận nó theo app.
+    app: String,
     media_tok: Option<i64>,
     playback_tok: Option<i64>,
     timeline_tok: Option<i64>,
@@ -148,6 +178,7 @@ impl BoundSession {
             }))
             .ok();
         Self {
+            app: source_of(&session),
             session,
             media_tok,
             playback_tok,
@@ -181,6 +212,23 @@ struct CachedMeta {
 struct Dirty {
     session: bool,
     props: bool,
+    /// Tự hỏi chứ không phải Windows báo: bài chưa đổi thì không đọc lại bìa.
+    asked: bool,
+}
+
+fn source_of(session: &Session) -> String {
+    session.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default()
+}
+
+/// Tên bài, ca sĩ, album.
+fn song_of(session: &Session) -> Option<(String, String, String)> {
+    let props = session.TryGetMediaPropertiesAsync().and_then(|op| op.join()).ok()?;
+    let read = |s: windows::core::Result<windows::core::HSTRING>| s.map(|s| s.to_string_lossy()).unwrap_or_default();
+    Some((read(props.Title()), read(props.Artist()), read(props.AlbumTitle())))
+}
+
+fn ask_after(heard: bool, playing: bool) -> Duration {
+    if heard { ASK_HEARD } else if playing { ASK_PLAYING } else { ASK_IDLE }
 }
 
 fn run(
@@ -193,31 +241,8 @@ fn run(
     let Some(_ro) = RoGuard::init() else {
         return;
     };
-    let Ok(op) = SessionManager::RequestAsync() else {
+    let Some(mut sub) = ManagerSub::open(&tx) else {
         return;
-    };
-    let Ok(manager) = op.join() else {
-        return;
-    };
-
-    let tx_cur = tx.clone();
-    let current_tok = manager
-        .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = tx_cur.send(Cmd::Signal(Signal::Session));
-            Ok(())
-        }))
-        .ok();
-    let tx_ses = tx.clone();
-    let sessions_tok = manager
-        .SessionsChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = tx_ses.send(Cmd::Signal(Signal::Session));
-            Ok(())
-        }))
-        .ok();
-    let sub = ManagerSub {
-        manager,
-        current_tok,
-        sessions_tok,
     };
 
     let mut bound: Option<BoundSession> = None;
@@ -227,7 +252,10 @@ fn run(
     let mut dirty = Dirty {
         session: true,
         props: true,
+        asked: false,
     };
+    // Windows có báo đổi phiên lần nào chưa.
+    let mut heard = false;
 
     // Đọc trạng thái ban đầu ngay lúc khởi động.
     flush(
@@ -241,20 +269,18 @@ fn run(
         decode,
     );
 
+    let mut asked_at = Instant::now();
     loop {
         if let Some((at, _)) = state.retry {
             coal.at(at);
         }
-        let msg = match coal.remaining(Instant::now()) {
-            Some(wait) => match rx.recv_timeout(wait) {
-                Ok(cmd) => Some(cmd),
-                Err(mpsc::RecvTimeoutError::Timeout) => None,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            },
-            None => match rx.recv() {
-                Ok(cmd) => Some(cmd),
-                Err(_) => break,
-            },
+        let now = Instant::now();
+        let playing = state.emitted.as_ref().is_some_and(|m| m.playing);
+        let ask = (asked_at + ask_after(heard, playing)).saturating_duration_since(now);
+        let msg = match rx.recv_timeout(coal.remaining(now).map_or(ask, |wait| wait.min(ask))) {
+            Ok(cmd) => Some(cmd),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
 
         if let Some(cmd) = msg {
@@ -273,7 +299,7 @@ fn run(
                 }
                 Cmd::Press(k) => {
                     if bound.is_none() {
-                        sync_session(&sub.manager, &mut bound, &mut meta, &mut state.paused_since, &tx);
+                        sync_session(&sub.manager, &mut bound, &mut meta, &mut state.paused_since, &tx, false);
                     }
                     if let Some(b) = &bound {
                         press_session(&b.session, k);
@@ -290,6 +316,7 @@ fn run(
                 Cmd::Signal(sig) => {
                     match sig {
                         Signal::Session => {
+                            heard = true;
                             dirty.session = true;
                             dirty.props = true;
                         }
@@ -304,6 +331,16 @@ fn run(
             }
         }
 
+        let asking = asked_at.elapsed() >= ask_after(heard, playing);
+        if asking {
+            if let Some(fresh) = ManagerSub::open(&tx) {
+                sub = fresh;
+                (dirty.session, dirty.asked) = (true, true);
+                coal.at(Instant::now());
+            }
+            asked_at = Instant::now();
+        }
+        let before = state.showing();
         if coal.take_if_due(Instant::now()) {
             dirty.props |= state.retry_due(Instant::now());
             // Nhạc đang dừng có thể vừa hết lượt giữ chỗ.
@@ -318,6 +355,8 @@ fn run(
                 &emit,
                 decode,
             );
+            // Tự hỏi mới thấy bài đổi nghĩa là Windows đã thôi báo.
+            heard &= !asking || state.showing() == before;
         }
         // Hết lúc chờ app nhạc nhảy chỗ thì đọc lại một lần: nó từ chối thì thanh phải về đúng chỗ thật.
         match state.settling(now_tick_ms()) {
@@ -393,7 +432,7 @@ fn choose(players: &[Player], hold_paused: bool) -> Option<usize> {
 }
 
 /// Phiên nên hiện trên pill. Chỉ hỏi thêm thông tin khi có từ hai phiên trở lên.
-fn pick_session(manager: &SessionManager, bound: Option<&Session>, paused_since: &mut Option<Ms>) -> Option<Session> {
+fn pick_session(manager: &SessionManager, bound: Option<&BoundSession>, paused_since: &mut Option<Ms>) -> Option<Session> {
     let current = manager.GetCurrentSession().ok();
     let status = |s: &Session| s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus());
     let list: Vec<_> = app_sessions(manager).into_iter().filter(|(_, s)| status(s) != Ok(PlaybackStatus::Closed)).collect();
@@ -401,9 +440,10 @@ fn pick_session(manager: &SessionManager, bound: Option<&Session>, paused_since:
         *paused_since = None;
         return list.into_iter().next().map(|(_, s)| s).or(current);
     }
+    let bound = bound.and_then(|b| list.iter().position(|(_, s)| *s == b.session).or_else(|| list.iter().position(|(id, _)| *id == b.app)));
     // Windows trả phiên hiện tại bằng một đối tượng khác với danh sách, nên so theo app.
     let app = current.as_ref().and_then(|s| s.SourceAppUserModelId().ok()).map(|s| s.to_string_lossy());
-    let mut players: Vec<_> = list.iter().map(|(id, s)| {
+    let mut players: Vec<_> = list.iter().enumerate().map(|(i, (id, s))| {
         let video = s.GetPlaybackInfo().and_then(|p| p.PlaybackType()).and_then(|t| t.Value()) == Ok(MediaPlaybackType::Video);
         Player {
             music: is_music(id, video, || {
@@ -412,7 +452,7 @@ fn pick_session(manager: &SessionManager, bound: Option<&Session>, paused_since:
             // Giữa hai bài, app nhạc báo đang đổi chứ chưa phải dừng.
             playing: matches!(status(s), Ok(PlaybackStatus::Playing | PlaybackStatus::Changing)),
             current: false,
-            bound: bound == Some(s),
+            bound: bound == Some(i),
         }
     }).collect();
     let same = |i: &usize| app.as_ref() == Some(&list[*i].0);
@@ -432,20 +472,25 @@ fn sync_session(
     meta: &mut Option<CachedMeta>,
     paused_since: &mut Option<Ms>,
     tx: &mpsc::Sender<Cmd>,
+    asked: bool,
 ) -> bool {
     let has_any = manager
         .GetSessions()
         .ok()
         .is_none_or(|list| list.Size().unwrap_or(0) > 0);
     let next = if has_any {
-        pick_session(manager, bound.as_ref().map(|b| &b.session), paused_since)
+        pick_session(manager, bound.as_ref(), paused_since)
     } else {
         None
     };
     match (bound.as_ref(), next) {
         (Some(old), Some(new)) if old.session == new => false,
-        (_, Some(new)) => {
+        (old, Some(new)) => {
+            let same_app = old.is_some_and(|b| b.app == source_of(&new));
             *bound = Some(BoundSession::bind(new, tx));
+            if asked && same_app {
+                return false;
+            }
             *meta = None;
             true
         }
@@ -471,9 +516,13 @@ fn flush(
 ) {
     let mut check_session = std::mem::replace(&mut dirty.session, false);
     let mut need_props = std::mem::replace(&mut dirty.props, false);
+    let asked = std::mem::replace(&mut dirty.asked, false);
 
-    if (check_session || state.refresh_apps) && sync_session(manager, bound, meta, &mut state.paused_since, tx) {
+    if (check_session || state.refresh_apps) && sync_session(manager, bound, meta, &mut state.paused_since, tx, asked) {
         (check_session, need_props) = (true, true);
+    }
+    if asked && !need_props && let (Some(b), Some(m)) = (bound.as_ref(), meta.as_ref()) {
+        need_props = song_of(&b.session).is_some_and(|(title, artist, album)| (&title, &artist, &album) != (&m.title, &m.artist, &m.album));
     }
     if check_session || state.refresh_apps {
         state.refresh_apps = false;
@@ -683,6 +732,7 @@ fn handle_dead_session(
         let mut dirty = Dirty {
             session: false,
             props: true,
+            asked: false,
         };
         flush(manager, bound, meta, state, &mut dirty, tx, emit, decode);
         return;
@@ -829,6 +879,11 @@ impl MediaState {
         if now < at { return false; }
         self.retry = [1200, 3000].get(step).map(|&ms| (now + Duration::from_millis(ms), step + 1));
         true
+    }
+
+    /// Bài đang hiện và nó có đang phát không.
+    fn showing(&self) -> Option<(String, bool)> {
+        self.emitted.as_ref().map(|m| (m.title.clone(), m.playing))
     }
 
     fn seeked(&mut self, at: Ms, now: Ms) {
@@ -1019,6 +1074,31 @@ mod tests {
             source_icon: None,
             has_cover,
         }
+    }
+
+    /// Máy không báo sự kiện thì phải thấy bài mới trong vòng hai giây, máy có báo thì gần như không hỏi.
+    #[test]
+    fn asks_often_only_when_windows_stays_silent() {
+        assert!(ask_after(false, true) <= Duration::from_secs(1) && ask_after(false, false) <= Duration::from_secs(2));
+        assert!([true, false].iter().all(|&p| ask_after(true, p) >= Duration::from_secs(10)));
+    }
+
+    /// Nghe nhạc thật trên máy này trong 20 giây, phải bật nhạc sau khi bài thử đã chạy.
+    #[test]
+    #[ignore = "cần một trình phát nhạc thật"]
+    fn live_songs() {
+        let start = Instant::now();
+        let got = Arc::new(Mutex::new(0));
+        let seen = got.clone();
+        let source = MediaSource::start(Arc::new(move |ev| {
+            if let Event::Media(m) = ev {
+                *seen.lock().unwrap() += usize::from(m.is_some());
+                println!("{:?} {:?}", start.elapsed(), m.map(|m| (m.title, m.artist, m.playing, m.position, m.length)));
+            }
+        }), |_, _| None);
+        thread::sleep(Duration::from_secs(20));
+        drop(source);
+        assert!(*got.lock().unwrap() > 0, "không thấy bài nào");
     }
 
     #[test]

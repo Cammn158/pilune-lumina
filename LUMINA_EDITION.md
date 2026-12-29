@@ -34,6 +34,10 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 
 11. **Sửa lỗi văng khi chụp màn hình trên Windows 10**: bản dưới Windows 11 chụp bằng DXGI thay cho Windows Graphics Capture.
 
+12. **Nhạc và lời trên viên thuốc**: đang phát nhạc trên YouTube, Spotify hay trình phát nào Windows nhận ra thì viên thuốc hiện bìa và câu đang hát, chưa có lời thì hiện tên bài và ca sĩ. AI đang chạy thu còn logo và thời gian, AI cần bạn thì được nói trước. Bấm vào câu hát là mở trang lời. Tên bài kiểu YouTube ("Ca sĩ - Bài (Official MV)", kênh "… Official", "…VEVO") vẫn tìm được lời. MV dài hơn bản thu thì chỉ có chữ để đọc, không chạy theo nhạc. Có máy Windows 10 không hề báo cho ứng dụng biết nhạc vừa bật, lúc đó Pilune tự hỏi lại mỗi 1 đến 2 giây.
+
+13. **Hạn mức cả ba AI**: Claude Code, Codex và Antigravity cài kèm VS Code hay cài riêng đều được tìm ra dù không có trong PATH. Antigravity được hỏi lại khi có AI chạy xong hoặc mỗi 30 phút, cách nhau ít nhất 15 phút.
+
 ## Mang sang máy khác
 
 `powershell -File tools\portable.ps1` tạo `dist\Pilune-Lumina.zip`. Sang máy kia, giải nén rồi chạy `CHAY.cmd`.

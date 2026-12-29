@@ -1,13 +1,13 @@
 //! Đặt thanh, pill, bảng, thẻ và menu vào màn hình. Hàm thuần: cùng trạng thái thì ra cùng danh sách khung.
 
 use pilune_core::{t, tf};
-use pilune_core::color::{BAD, BLACK, Color, OK, WHITE, adjust_chroma};
-use pilune_core::data::{Agent, AgentState};
+use pilune_core::color::{BAD, BLACK, Color, MUTED, OK, WHITE, adjust_chroma};
+use pilune_core::data::{Agent, AgentState, Media};
 use pilune_core::config::Config;
-use pilune_core::msg::{Action, Card, Menu, Place};
+use pilune_core::msg::{Action, Card, Menu, Page, Place};
 use pilune_core::settings;
 use pilune_ui::node::{
-    Align, Fill, Gesture, Key, Kind, Len, Motion, Node, Shape as UiShape, col, icon, row, shape, stack, text,
+    Align, Fill, Gesture, Key, Kind, Len, Motion, Node, Shape as UiShape, col, icon, pic, row, shape, stack, text,
 };
 use pilune_ui::{Frame, Laid, RectF, Shadow, layout};
 
@@ -249,6 +249,10 @@ const LUMINA_ZONE: f32 = 420.0;
 /// Bề ngang viên thuốc khi có agent đang chạy. Giữ cố định để viên thuốc không co giãn theo từng bước.
 const LUMINA_AGENT_W: f32 = 330.0;
 
+/// Bề ngang tối đa của viên thuốc khi có nhạc, và của câu hát trên bản nhỏ.
+const LUMINA_SONG_W: f32 = 370.0;
+const TINY_SONG_W: f32 = 200.0;
+
 /// Vùng vuốt mép Lumina: mép trái và bề ngang.
 pub fn lumina_zone(screen_w: f32) -> (f32, f32) {
     let w = LUMINA_ZONE.min(screen_w);
@@ -300,11 +304,86 @@ fn capsule_side(cx: &Cx, size: f32) -> Vec<Node<Action>> {
     capsule_clock(cx, size).into_iter().chain(unseen_bell(cx, size)).collect()
 }
 
+/// Câu đang hát, chưa có lời thì tên bài và ca sĩ. Bề rộng lấy theo câu dài thường gặp của bài, nên viên thuốc không
+/// co giãn theo từng câu.
+fn song_line(cx: &Cx, m: &Media, size: f32, max: f32) -> Node<Action> {
+    let name = match (m.title.trim(), m.artist.trim()) {
+        (title, "") => title.to_owned(),
+        (title, artist) => format!("{title} · {artist}"),
+    };
+    let need = |s: &str| layout(cx.ink, &view::ellipsis(s, size, 600), f32::INFINITY, 23.0).rect.w.ceil() + 1.0;
+    let side = size + 2.5;
+    let max = max - side - size * 0.5;
+    let w = cx.app.lyric_for_width().map_or_else(|| need(&name), |l| need(l).max(max * 0.6)).min(max);
+    let line = cx.app.current_lyric().unwrap_or(&name);
+    // Câu dài hơn thường lệ thì nhỏ chữ một chút trước khi phải cắt.
+    let size_now = size * (w / need(line)).clamp(0.85, 1.0);
+    let cover = match m.cover.as_ref().or_else(|| cx.app.current_cover()) {
+        Some(p) => pic(p, side, side).radius(side * 0.25),
+        None => row([text("♪", size, 600).color(MUTED)]).size(side, side).center(),
+    };
+    let (label, page) = if cx.app.lyrics_found() { (t!("Lời bài hát", "Lyrics"), Page::Lyrics) } else { (t!("Bài đang phát", "Now playing"), Page::Home) };
+    row([cover, view::ellipsis(line, size_now, 600).color(WHITE).w(Len::Px(w)).key(Key::of("lumina-song"), Motion::Roll)])
+        .gap(size * 0.5)
+        .button(label, Action::Open(Place::Panel(page)))
+}
+
+/// Viên thuốc đủ chữ khi đang có nhạc. Agent đang chạy thu còn logo, thời gian và số agent khác.
+fn song_capsule(cx: &Cx, m: &Media, agent: Option<(&Agent, usize)>, arrow: &'static str, h: f32) -> Node<Action> {
+    let mut after = Vec::new();
+    if let Some((a, others)) = agent {
+        after.push(
+            row([view::agent_logo(a, 13.0), text(ran_for(cx, a), 11.5, 600).color(WHITE.alpha(0.78))])
+                .gap(4.0)
+                .button(tf!("Mở cửa sổ của {}", "Open {}'s window", a.name), Action::AgentClick(a.id.clone())),
+        );
+        if others > 0 {
+            after.push(
+                text(format!("+{others}"), 11.5, 600).color(MUTED)
+                    .button(t!("Xem mọi AI đang chạy", "See every running agent"), Action::Open(Place::Panel(Page::Agents))),
+            );
+        }
+    }
+    after.extend(unseen_bell(cx, 11.5));
+    after.push(expand_arrow(cx, arrow, h));
+    let mut kids: Vec<_> = capsule_clock(cx, 11.5).into_iter().collect();
+    let used: f32 = kids.iter().chain(&after).map(|n| layout(cx.ink, n, f32::INFINITY, h).rect.w + 8.0).sum();
+    kids.push(song_line(cx, m, 11.5, LUMINA_SONG_W - 17.0 - used));
+    kids.extend(after);
+    row(kids).gap(8.0).pad(11.0, 0.0, 6.0, 0.0)
+}
+
+fn expand_arrow(cx: &Cx, arrow: &'static str, h: f32) -> Node<Action> {
+    row([icon(arrow, 12.0).color(cx.theme().accent)])
+        .size(18.0, h)
+        .center()
+        .button(t!("Bung thanh (giữ mở)", "Open the bar (pinned)"), Action::BarPinOpen)
+}
+
+/// Agent đã chạy được bao lâu, viết ngắn.
+fn ran_for(cx: &Cx, a: &Agent) -> String {
+    match (cx.app.unix() - a.since) / 60 {
+        ..=0 => t!("vừa chạy", "just started").into(),
+        m @ 1..=59 => tf!("{m} phút", "{m} min"),
+        m => tf!("{} giờ", "{} hr", m / 60),
+    }
+}
+
 /// Viên thuốc nhỏ khi có cửa sổ bên dưới: chỉ vài chữ, rê chuột vào mới mở đủ.
-fn tiny_capsule(cx: &Cx, agent: Option<(&Agent, usize)>, arrow: &'static str) -> Node<Action> {
+fn tiny_capsule(cx: &Cx, song: Option<&Media>, agent: Option<(&Agent, usize)>, arrow: &'static str) -> Node<Action> {
     let accent = cx.theme().accent;
     let clock = capsule_clock(cx, 9.5);
     let bell = unseen_bell(cx, 9.5);
+    if let Some(m) = song {
+        let mut kids: Vec<_> = clock.into_iter().collect();
+        kids.push(song_line(cx, m, 9.5, TINY_SONG_W));
+        if let Some((a, others)) = agent {
+            kids.push(view::agent_logo(a, 10.0));
+            if others > 0 { kids.push(text(format!("+{others}"), 9.5, 600).color(accent)); }
+        }
+        kids.extend(bell);
+        return row(kids).gap(5.0);
+    }
     let Some((a, others)) = agent else {
         let mut kids: Vec<_> = clock.into_iter().chain(bell).collect();
         if kids.is_empty() { kids.push(icon(arrow, 10.0).color(accent)); }
@@ -319,11 +398,7 @@ fn tiny_capsule(cx: &Cx, agent: Option<(&Agent, usize)>, arrow: &'static str) ->
         AgentState::Done if done > 1 => say(tf!("{done} xong", "{done} done"), OK),
         AgentState::Done => say(t!("xong", "done").into(), OK),
         AgentState::Failed => say(t!("lỗi", "failed").into(), BAD),
-        _ => match (cx.app.unix() - a.since) / 60 {
-            ..=0 => say(t!("vừa chạy", "just started").into(), WHITE.alpha(0.92)),
-            m @ 1..=59 => say(tf!("{m} phút", "{m} min"), WHITE.alpha(0.92)),
-            m => say(tf!("{} giờ", "{} hr", m / 60), WHITE.alpha(0.92)),
-        },
+        _ => say(ran_for(cx, a), WHITE.alpha(0.92)),
     });
     // "xong +4" dễ đọc thành bốn cái đã xong, nên nói rõ là đang chạy.
     if others > 0 {
@@ -359,10 +434,12 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let agent = cx.app.agent_shown();
     let small = charge == 0 && cx.app.capsule_small(cx.monitor);
     let arrow = if cx.below() { "f-chevron-up" } else { "f-chevron-down" };
-    let tiny = small.then(|| tiny_capsule(cx, agent, arrow));
+    let song = cx.app.capsule_song();
+    let tiny = small.then(|| tiny_capsule(cx, song, agent, arrow));
     let rest = match (&tiny, agent) {
         // Bản nhỏ rộng vừa đủ chữ, để chắn ít tab nhất.
         (Some(n), _) => (layout(cx.ink, n, f32::INFINITY, 13.0).rect.w + 18.0).max(44.0).ceil(),
+        (None, _) if let Some(m) = song => layout(cx.ink, &song_capsule(cx, m, agent, arrow, 23.0), f32::INFINITY, 23.0).rect.w.ceil(),
         // Bản đủ chữ co theo nội dung, tính theo nấc để đổi bước không làm nó giật rộng hẹp liên tục.
         (None, Some((a, others))) => {
             let kids = row(view::pill::agent_status(cx, a, others, 11.5)).gap(8.0);
@@ -382,6 +459,8 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
 
     let inner = if let Some(tiny) = tiny {
         tiny.size(w, h).center()
+    } else if charge == 0 && let Some(m) = song {
+        song_capsule(cx, m, agent, arrow, h).size(w, h).center()
     } else if charge == 0 && let Some((agent, others)) = agent {
         let mut kids = view::pill::agent_status(cx, agent, others, 11.5);
         // Phần chữ chiếm chỗ còn lại và tự cắt bớt, để mũi tên luôn nằm ở mép phải.
@@ -389,12 +468,7 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         kids.insert(0, main);
         kids.extend(unseen_bell(cx, 11.5));
         kids.splice(0..0, capsule_clock(cx, 11.5));
-        kids.push(
-            row([icon(arrow, 12.0).color(accent)])
-                .size(18.0, h)
-                .center()
-                .button(t!("Bung thanh (giữ mở)", "Open the bar (pinned)"), Action::BarPinOpen),
-        );
+        kids.push(expand_arrow(cx, arrow, h));
         row(kids).gap(8.0).size(w, h).pad(11.0, 0.0, 6.0, 0.0).center()
     } else if charge == 0 {
         idle_capsule(cx, arrow).size(w, h).center()
@@ -434,6 +508,8 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     )
     .radius(h * 0.5);
 
+    // Có nhạc thì phần của agent là nút riêng bên trong, bấm chỗ trống là bung thanh.
+    let agent = agent.filter(|_| song.is_none());
     let capsule_body = stack([inner, rim])
         .size(w, h)
         .radius(h * 0.5)

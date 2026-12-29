@@ -21,6 +21,29 @@ use windows::{
     core::{HSTRING, PWSTR, w},
 };
 
+/// Mở màn hình serial của PlatformIO trong cửa sổ lệnh riêng. Chỉ chạy khi người dùng bấm, và là chương trình khác
+/// mở cổng chứ không phải Pilune. Trả về `false` khi máy không có PlatformIO.
+pub fn open_serial(com: &str) -> bool {
+    let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) else { return false };
+    let core = std::env::var_os("PLATFORMIO_CORE_DIR").map_or_else(|| home.join(".platformio"), Into::into);
+    let pio = core.join("penv").join("Scripts").join("pio.exe");
+    let Some(line) = serial_line(com, &pio.to_string_lossy()).filter(|_| pio.is_file()) else { return false };
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("cmd.exe").raw_arg(line).current_dir(home).creation_flags(CREATE_NEW_CONSOLE.0).spawn().is_ok()
+}
+
+/// `/k` để cửa sổ còn đó khi cổng đang bận, người dùng đọc được lý do.
+fn serial_line(com: &str, pio: &str) -> Option<String> {
+    let number = com.strip_prefix("COM")?;
+    if number.is_empty() || number.len() > 3 || !number.bytes().all(|b| b.is_ascii_digit()) || pio.contains(['"', '%', '&', '^']) {
+        return None;
+    }
+    Some(format!("/k \"chcp 65001>nul & title Serial {com} & \"{pio}\" device monitor -p {com} -b {SERIAL_BAUD}\""))
+}
+
+/// Tốc độ mặc định của console ESP-IDF và Arduino cho ESP32.
+const SERIAL_BAUD: u32 = 115_200;
+
 /// Lệnh ngắn hơn mức này thì không đáng báo.
 const WORTH_SECS: i64 = 6;
 const KEEP_SECS: i64 = 30 * 60;
@@ -462,6 +485,15 @@ fn chip(vid: u16, pid: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_command_takes_only_a_real_port_name() {
+        assert_eq!(serial_line("COM17", r"C:\Users\a b\pio.exe").unwrap(),
+            r#"/k "chcp 65001>nul & title Serial COM17 & "C:\Users\a b\pio.exe" device monitor -p COM17 -b 115200""#);
+        for bad in ["", "COM", "COM1 & del", "COM1234", "com1", "LPT1"] {
+            assert_eq!(serial_line(bad, "pio.exe"), None, "{bad}");
+        }
+    }
 
     fn call(exe: &str, cmd: &str) -> Option<Call> {
         parse(exe, &split(cmd), r"D:\Work\Door_M5")

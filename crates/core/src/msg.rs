@@ -464,6 +464,7 @@ pub enum Action {
     BarPinOpen,
     /// Đã biết các agent vừa xong, viên thuốc thôi báo mà không mở cửa sổ nào.
     AgentsSeen,
+    SerialOpen(String),
     /// Bấm nút thu gọn Lumina trên thanh: xếp gọn mọi cụm và pill về viên thuốc nổi.
     BarCollapse,
     BlankBar(bool),
@@ -790,6 +791,8 @@ pub enum Effect {
     CopyText(String),
     /// Chép như bình thường, ví dụ kết quả phép tính.
     Copy(String),
+    /// Mở màn hình serial của cổng COM này trong một cửa sổ lệnh riêng.
+    OpenSerial(String),
     TreeCounts(Vec<String>),
     Trees(u64, Option<String>, TreeJob),
     OpenAgent(String),

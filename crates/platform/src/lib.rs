@@ -25,7 +25,7 @@ pub mod google;
 mod hid;
 pub mod hooks;
 mod local_agents;
-mod bench;
+pub mod bench;
 pub mod http;
 pub mod icons;
 pub mod idle;

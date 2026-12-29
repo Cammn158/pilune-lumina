@@ -258,20 +258,52 @@ pub fn lumina_zone(screen_w: f32) -> (f32, f32) {
 /// Viên thuốc lúc không có agent nào.
 fn idle_capsule(cx: &Cx, arrow: &'static str) -> Node<Action> {
     let accent = cx.theme().accent;
-    row([
-        row([]).size(7.0, 7.0).radius(3.5).bg(accent),
-        text(t!("Pilune · Ấn hoặc vuốt mép", "Pilune · Click or swipe edge"), 11.5, 600).color(WHITE.alpha(0.92)),
-        icon(arrow, 12.0).color(accent),
-    ])
-    .gap(7.0)
+    let mut kids = match capsule_clock(cx, 11.5) {
+        Some(clock) => vec![clock, text(pilune_core::fmt::date(&cx.app.clock), 11.5, 500).color(WHITE.alpha(0.7))],
+        None => vec![
+            row([]).size(7.0, 7.0).radius(3.5).bg(accent),
+            text(t!("Pilune · Ấn hoặc vuốt mép", "Pilune · Click or swipe edge"), 11.5, 600).color(WHITE.alpha(0.92)),
+        ],
+    };
+    kids.extend(unseen_bell(cx, 11.5));
+    kids.push(icon(arrow, 12.0).color(accent));
+    row(kids).gap(7.0)
+}
+
+/// Taskbar của Windows đã ẩn thì lúc thanh thu lại không còn đồng hồ nào khác trên màn hình.
+fn capsule_clock(cx: &Cx, size: f32) -> Option<Node<Action>> {
+    let c = &cx.app.clock;
+    (!cx.app.taskbar_shown).then(|| text(format!("{:02}:{:02}", c.hour, c.minute), size, 600).color(WHITE))
+}
+
+/// Thông báo đã lướt qua mà bạn chưa xem. Bấm vào thì mở danh sách.
+fn unseen_bell(cx: &Cx, size: f32) -> Option<Node<Action>> {
+    let n = cx.app.unseen_notices(cx.monitor);
+    let accent = cx.theme().accent;
+    (n > 0).then(|| {
+        row([icon("f-alert", size + 1.0).color(accent), text(if n > 9 { "9+".into() } else { n.to_string() }, size, 600).color(accent)])
+            .gap(2.0)
+            .button(tf!("{n} thông báo chưa xem", "{n} unseen notifications"), Action::Open(Place::Panel(pilune_core::msg::Page::Notices)))
+    })
+}
+
+fn capsule_side(cx: &Cx, size: f32) -> Vec<Node<Action>> {
+    capsule_clock(cx, size).into_iter().chain(unseen_bell(cx, size)).collect()
 }
 
 /// Viên thuốc nhỏ khi có cửa sổ bên dưới: chỉ vài chữ, rê chuột vào mới mở đủ.
 fn tiny_capsule(cx: &Cx, agent: Option<(&Agent, usize)>, arrow: &'static str) -> Node<Action> {
     let accent = cx.theme().accent;
-    let Some((a, others)) = agent else { return row([icon(arrow, 10.0).color(accent)]) };
+    let clock = capsule_clock(cx, 9.5);
+    let bell = unseen_bell(cx, 9.5);
+    let Some((a, others)) = agent else {
+        let mut kids: Vec<_> = clock.into_iter().chain(bell).collect();
+        if kids.is_empty() { kids.push(icon(arrow, 10.0).color(accent)); }
+        return row(kids).gap(5.0);
+    };
     let say = |s: String, c: Color| text(s, 9.5, 600).color(c);
-    let mut kids = vec![view::agent_logo(a, 10.0)];
+    let mut kids: Vec<_> = clock.into_iter().collect();
+    kids.push(view::agent_logo(a, 10.0));
     let done = cx.app.just_done().count();
     let finished = matches!(a.state, AgentState::Done | AgentState::Failed);
     kids.push(match a.state {
@@ -288,6 +320,7 @@ fn tiny_capsule(cx: &Cx, agent: Option<(&Agent, usize)>, arrow: &'static str) ->
     if others > 0 {
         kids.push(if finished { say(tf!("{others} chạy", "{others} running"), WHITE.alpha(0.7)) } else { say(format!("+{others}"), accent) });
     }
+    kids.extend(bell);
     row(kids).gap(4.0)
 }
 
@@ -320,7 +353,8 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         (None, Some((a, others))) => {
             let kids = row(view::pill::agent_status(cx, a, others, 11.5)).gap(8.0);
             let need = layout(cx.ink, &kids, f32::INFINITY, 23.0).rect.w + 11.0 + 8.0 + 18.0 + 6.0;
-            ((need / 30.0).ceil() * 30.0).clamp(180.0, LUMINA_AGENT_W)
+            let side: f32 = capsule_side(cx, 11.5).iter().map(|n| layout(cx.ink, n, f32::INFINITY, 23.0).rect.w + 8.0).sum();
+            (((need + side) / 30.0).ceil() * 30.0).clamp(180.0, LUMINA_AGENT_W + if side > 0.0 { 40.0 } else { 0.0 })
         }
         (None, None) => (layout(cx.ink, &idle_capsule(cx, arrow), f32::INFINITY, 23.0).rect.w + 24.0).ceil(),
     };
@@ -339,6 +373,8 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         // Phần chữ chiếm chỗ còn lại và tự cắt bớt, để mũi tên luôn nằm ở mép phải.
         let main = kids.remove(0).grow();
         kids.insert(0, main);
+        kids.extend(unseen_bell(cx, 11.5));
+        kids.splice(0..0, capsule_clock(cx, 11.5));
         kids.push(
             row([icon(arrow, 12.0).color(accent)])
                 .size(18.0, h)

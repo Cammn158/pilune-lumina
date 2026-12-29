@@ -3489,6 +3489,11 @@ impl Shell {
                 worker::aside(move || emit(Event::WifiKey(control::wifi::key(adapter, name.as_deref()))));
             }
             Effect::Copy(text) => self.try_to("clipboard", desktop::copy(self.host, &text)),
+            Effect::OpenSerial(com) => {
+                if !pilune_platform::bench::open_serial(&com) {
+                    (self.emit)(Event::Say(pilune_core::t!("Cần PlatformIO để mở Serial Monitor", "PlatformIO is needed for the serial monitor").into()));
+                }
+            }
             Effect::OpenAgent(thread) => {
                 if let Some(t3) = &self.src.t3 {
                     t3.open(&thread);
@@ -4401,7 +4406,7 @@ fn running_agent_shows_on_the_tucked_capsule_only_in_lumina() {
     app.on(app.now, Msg::Event(Event::BarWindows(vec![(0, true, screen)])));
     app.on(app.now + 1_000, Msg::Event(Event::Wake));
     let small = capsule(&app);
-    assert!(small.rect.w < 110. && small.rect.y + small.rect.h <= 13., "{:?}", small.rect);
+    assert!(small.rect.w < 145. && small.rect.y + small.rect.h <= 13., "{:?}", small.rect);
     app.on(app.now + 1_100, Msg::Do(0, Action::LuminaWake(true)));
     let open = capsule(&app);
     assert!(open.rect.w >= 180. && open.rect.w > small.rect.w * 1.5, "{:?}", open.rect);
@@ -4409,8 +4414,8 @@ fn running_agent_shows_on_the_tucked_capsule_only_in_lumina() {
     for step in ["Sửa bar.rs", "Chạy lệnh: một câu mô tả rất dài để chắc chắn không còn chỗ trống nào trên viên thuốc nhỏ này"] {
     app.agents.as_mut().unwrap().iter_mut().for_each(|a| a.step = step.into());
     let open = capsule(&app);
-    // Viên co theo chữ, nhưng chữ dài mấy cũng không quá 330 px.
-    assert!(open.rect.w <= 330. && (step.len() < 40 || open.rect.w == 330.), "{:?}", open.rect);
+    // Viên co theo chữ, nhưng chữ dài mấy cũng không quá 370 px kể cả đồng hồ.
+    assert!(open.rect.w <= 370. && (step.len() < 40 || open.rect.w == 370.), "{:?}", open.rect);
     let laid = pilune_ui::layout(&ink, &open.content, open.rect.w, open.rect.h);
     let hits = pilune_ui::hit::build(&open.content, &laid, (0., 0.), &HashMap::new());
     let click = |x: f32| pilune_ui::hit::at(&hits, x, open.rect.h * 0.5).unwrap().on.iter().find(|o| o.0 == pilune_ui::node::Gesture::Click).unwrap().1.clone();

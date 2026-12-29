@@ -152,7 +152,13 @@ fn board_row(b: &pilune_core::data::Board) -> Node<Action> {
     let badge = row([icon("f-developer-board", 19.0).color(WHITE)]).size(27.0, 27.0).bg(WHITE.alpha(0.12)).radius(8.0).center();
     let sub = if b.user.is_empty() { b.name.clone() } else { tf!("{}, {} đang dùng", "{}, used by {}", b.name, b.user) };
     let copy = icon_button("f-copy", 16.0, tf!("Chép {}", "Copy {}", b.com), Action::Copy(b.com.clone()));
-    row([badge, two_lines(&b.com, &sub), copy]).gap(11.0).pad(0.0, 8.0, 0.0, 8.0).key(Key::at("board", &b.com), Motion::Slide)
+    let mut kids = vec![badge, two_lines(&b.com, &sub)];
+    // Cổng đang có chương trình giữ thì mở thêm chỉ báo lỗi.
+    if b.user.is_empty() {
+        kids.push(icon_button("f-window-console", 16.0, tf!("Mở Serial Monitor {}", "Open serial monitor on {}", b.com), Action::SerialOpen(b.com.clone())));
+    }
+    kids.push(copy);
+    row(kids).gap(11.0).pad(0.0, 8.0, 0.0, 8.0).key(Key::at("board", &b.com), Motion::Slide)
 }
 
 fn port_row(p: &Port, confirm: bool) -> Node<Action> {

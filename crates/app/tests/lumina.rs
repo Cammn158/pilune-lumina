@@ -30,6 +30,7 @@ fn base(under: bool) -> App {
     app.config.bar.height = 34;
     app.bar_up = None;
     app.pill = Pill::Date;
+    app.taskbar_shown = false;
     if under {
         let screen = app.monitors[0].rect;
         app.on(app.now, Msg::Event(Event::BarWindows(vec![(0, true, screen)])));
@@ -93,6 +94,23 @@ fn every_tucked_state_fits_its_frame() {
         push("hỏi bạn", &|a| vec![state(a, AgentState::WaitingInput)]);
         push("đã xong", &|a| vec![state(a, AgentState::Done)]);
         push("bị lỗi, +2", &|a| { let mut v = vec![agent("claude:a", Tool::Claude, "Opus", AgentState::Failed, "", 5, a)]; v.extend(more(a)); v });
+    }
+    // Lỡ hai thông báo: chuông trên cả bản đủ chữ lẫn bản nhỏ. Còn taskbar thì không lặp lại đồng hồ.
+    for (under, taskbar) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut app = base(under);
+        let list = vec![run(&app, "Sửa bar.rs", 190)];
+        app.agents = None;
+        app.taskbar_shown = taskbar;
+        for (id, n) in app.notices.clone().into_iter().take(2).enumerate() {
+            let n = pilune_core::data::Notice { id: 900 + id as u32, at: app.unix() + 5, title: format!("Tin {id}"), body: format!("Nội dung {id}"), ..n };
+            app.on(app.now + 10, Msg::Event(Event::Notice(n)));
+        }
+        app.on(app.now + 90_000, Msg::Event(Event::Wake));
+        app.on(app.now + 90_000, Msg::Event(Event::Wake));
+        assert_eq!(app.unseen_notices(0), 2);
+        out.push(strip(&ink, &format!("hai tin chưa xem, {}", if taskbar { "còn taskbar" } else { "đã tắt taskbar" }), &app));
+        app.on(app.now + 10, Msg::Event(Event::Agents(Some(list))));
+        out.push(strip(&ink, "như trên, có AI đang chạy", &app));
     }
     let mut app = base(false);
     app.pill = Pill::Said("Đã cắm COM17 · CH343".into());

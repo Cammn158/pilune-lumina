@@ -28,11 +28,19 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 
 8. **AI xong thì báo**: tin "Opus đã xong" kèm tên phiên hiện ra cả khi thanh đang ẩn. Hết tin, viên thuốc giữ chữ "đã xong" tối đa 10 phút (2 phút nếu còn AI khác đang chạy). Bấm vào là mở cửa sổ của AI đó, bấm ✕ là tắt chữ mà không mở gì.
 
-8. **Sửa lỗi văng khi chụp màn hình trên Windows 10**: bản dưới Windows 11 chụp bằng DXGI thay cho Windows Graphics Capture.
+9. **Thay hẳn taskbar vẫn đủ thông tin**: khi taskbar Windows đã ẩn (`lumina.ps1 takeover`), viên thuốc có thêm đồng hồ. Thông báo đã lướt qua mà chưa xem thì hiện chuông kèm số, bấm chuông là mở danh sách.
+
+10. **Serial Monitor một chạm**: trang Cổng dev có nút mở màn hình serial của PlatformIO cho bo đang cắm, tốc độ 115200. Cổng đang có chương trình khác giữ thì nút ẩn đi.
+
+11. **Sửa lỗi văng khi chụp màn hình trên Windows 10**: bản dưới Windows 11 chụp bằng DXGI thay cho Windows Graphics Capture.
 
 ## Mang sang máy khác
 
 `powershell -File tools\portable.ps1` tạo `dist\Pilune-Lumina.zip`. Sang máy kia, giải nén rồi chạy `CHAY.cmd`.
+
+## Dựng lại sau khi sửa code
+
+Dựng lại và thay bản đang chạy: `powershell -ExecutionPolicy Bypass -File tools\cap-nhat.ps1`. Build hỏng thì bản cũ được trả về chỗ.
 
 ## Lệnh điều khiển nhanh (PowerShell)
 

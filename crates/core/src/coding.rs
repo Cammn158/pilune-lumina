@@ -418,6 +418,7 @@ impl App {
             }
             Action::ContainerRun(id, on) => fx.push(Effect::ContainerRun(id, on)),
             Action::Url(url) => fx.push(Effect::OpenUrl(url)),
+            Action::SerialOpen(com) => fx.push(Effect::OpenSerial(com)),
             Action::Copy(text) => {
                 fx.push(Effect::Copy(text));
                 self.state.pill.show_said(now, crate::t!("Đã chép", "Copied").into(), crate::pill::FEEDBACK_MS);

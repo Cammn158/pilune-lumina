@@ -3007,6 +3007,7 @@ impl App {
             | Action::ContainerRun(..)
             | Action::Url(_)
             | Action::Copy(_)
+            | Action::SerialOpen(_)
             | Action::ClipCopy(_)
             | Action::ClipDrop(_)
             | Action::ClipClear
@@ -4697,6 +4698,12 @@ impl App {
         !self.state.pill_unseen.is_empty() && !self.is_focus() && self.notice_on(monitor)
             && !self.fullscreen.get(monitor).copied().unwrap_or(false)
             && self.notices.iter().any(|n| self.is_unread(n) && self.state.pill_unseen.contains(&(n.id, n.at)))
+    }
+
+    /// Số thông báo đã lướt qua trên pill mà bạn chưa mở xem.
+    pub fn unseen_notices(&self, monitor: MonitorId) -> usize {
+        if !self.pill_unread(monitor) { return 0; }
+        self.notices.iter().filter(|n| self.is_unread(n) && self.state.pill_unseen.contains(&(n.id, n.at))).count()
     }
 
     fn on_notice(&mut self, now: Ms, notice: Notice) {

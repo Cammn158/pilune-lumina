@@ -17,6 +17,7 @@ use windows::{
         Devices::DeviceAndDriverInstallation::{CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS},
         Foundation::{ERROR_SUCCESS, HANDLE},
         System::{Diagnostics::ToolHelp::*, Registry::*, Threading::*},
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
     core::{HSTRING, PWSTR, w},
 };
@@ -28,8 +29,10 @@ pub fn open_serial(com: &str) -> bool {
     let core = std::env::var_os("PLATFORMIO_CORE_DIR").map_or_else(|| home.join(".platformio"), Into::into);
     let pio = core.join("penv").join("Scripts").join("pio.exe");
     let Some(line) = serial_line(com, &pio.to_string_lossy()).filter(|_| pio.is_file()) else { return false };
-    use std::os::windows::process::CommandExt;
-    std::process::Command::new("cmd.exe").raw_arg(line).current_dir(home).creation_flags(CREATE_NEW_CONSOLE.0).spawn().is_ok()
+    // Không dùng `Command`: nó truyền tay cầm nhập xuất của Pilune sang, mà PlatformIO đòi cửa sổ lệnh thật.
+    let (line, home) = (HSTRING::from(line), HSTRING::from(home.as_path()));
+    // SAFETY: Các chuỗi UTF-16 sống suốt lời gọi. Tên cổng đã được kiểm tra chỉ gồm COM và chữ số.
+    unsafe { ShellExecuteW(None, w!("open"), w!("cmd.exe"), &line, &home, SW_SHOWNORMAL).0 as usize > 32 }
 }
 
 /// `/k` để cửa sổ còn đó khi cổng đang bận, người dùng đọc được lý do.
@@ -485,6 +488,13 @@ fn chip(vid: u16, pid: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mở thật một cửa sổ với cổng không tồn tại. Chạy tay: `cargo test -p pilune-platform live_serial -- --ignored`.
+    #[test]
+    #[ignore = "mở một cửa sổ lệnh thật"]
+    fn live_serial() {
+        assert!(open_serial("COM250"));
+    }
 
     #[test]
     fn serial_command_takes_only_a_real_port_name() {

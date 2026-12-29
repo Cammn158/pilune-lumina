@@ -1782,7 +1782,7 @@ impl Shell {
         let r = info.rect;
         let (zone_x, zone_w) = frames::lumina_zone(r.w as f32 / info.scale);
         let x = (p.x - r.x) as f32 / info.scale;
-        let inside_x = x >= zone_x && x < zone_x + zone_w;
+        let inside_x = x >= zone_x && x < zone_x + zone_w && !self.app.over_caption(mon, x);
         let dist_px = if self.app.config.bar_below() {
             (r.y + r.h - 1 - p.y).max(0)
         } else {

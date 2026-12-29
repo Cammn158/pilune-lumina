@@ -131,6 +131,46 @@ fn every_tucked_state_fits_its_frame() {
     inside(&sheet, &laid);
 }
 
+/// Cửa sổ chiếm nửa trái có nút ✕ nằm ngay giữa mép trên: không khung nào của Pilune được đè lên đó.
+#[test]
+fn nothing_covers_the_close_button_in_the_middle() {
+    lang::set_english(false);
+    let ink = Ink::new().unwrap();
+    let mut app = base(false);
+    let m = app.monitors[0].clone();
+    let width = m.rect.w as f32 / m.scale;
+    let half = pilune_core::data::Rect { w: m.rect.w / 2, ..m.rect };
+    app.on(app.now, Msg::Event(Event::BarWindows(vec![(0, false, half)])));
+    app.on(app.now + 1_000, Msg::Event(Event::Wake));
+    let buttons = (width * 0.5 - 138., width * 0.5);
+    let boxes = |app: &App| {
+        let cx = Cx::new(app, 0, &ink);
+        let mut all = frames::tucked_frames(&cx, width);
+        all.extend(frames::pill(&cx, width));
+        for f in &all {
+            assert!(f.rect.x >= buttons.1 || f.rect.x + f.rect.w <= buttons.0, "{:?} đè lên {buttons:?}", f.rect);
+            assert!(f.rect.x >= 0. && f.rect.x + f.rect.w <= width);
+        }
+        all.pop().unwrap().rect
+    };
+    let list = |app: &App, s| Msg::Event(Event::Agents(Some(vec![agent("claude:a", Tool::Claude, "Opus", s, LONG, 60, app)])));
+    let run = list(&app, AgentState::Running);
+    app.on(app.now + 10, run);
+    let small = boxes(&app);
+    app.on(app.now + 20, Msg::Do(0, Action::LuminaWake(true)));
+    let open = boxes(&app);
+    assert!(small.w < 150. && open.w > 300.);
+    assert!(open.x <= small.x && open.x + open.w >= small.x + small.w, "mở rộng thì vẫn nằm dưới chuột");
+    app.on(app.now + 30, Msg::Do(0, Action::BarSwipe(60)));
+    boxes(&app);
+    app.on(app.now + 40, Msg::Do(0, Action::BarSwipe(0)));
+    app.on(app.now + 50, Msg::Do(0, Action::LuminaWake(false)));
+    let done = list(&app, AgentState::Done);
+    app.on(app.now + 60, done);
+    assert!(app.pill.is_news());
+    boxes(&app);
+}
+
 /// Trang Agent và trang Cổng dev với dữ liệu giống máy thật.
 #[test]
 fn agent_and_board_pages() {

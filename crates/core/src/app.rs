@@ -50,6 +50,11 @@ const AGENT_RECENT_SECS: Unix = 30 * 60;
 /// Agent xong thì viên thuốc Lumina giữ dấu bấy lâu nếu bạn chưa bấm. Còn agent khác đang chạy thì nhường chỗ sớm hơn.
 const AGENT_DONE_SECS: Unix = 10 * 60;
 const AGENT_DONE_BUSY_SECS: Unix = 2 * 60;
+/// Cụm thu nhỏ, phóng to, đóng của Windows rộng 3 × 46 px, tính theo px logic và chừa thêm mỗi bên một chút.
+const CAPTION_W: f32 = 138.0;
+const CAPTION_GAP: f32 = 6.0;
+/// Đủ chỗ cho viên thuốc Lumina lúc rộng nhất.
+const CAPSULE_ROOM: f32 = 380.0;
 /// Đủ cho nhiều phiên AI cộng các lượt build cùng lúc. Agent đã xong xếp cuối nên giới hạn thấp là mất tin báo xong.
 const AGENT_MAX: usize = 24;
 
@@ -941,6 +946,49 @@ impl App {
         self.window_under_bar(mon)
             && self.lumina_awake != Some(mon)
             && !self.agent_shown().is_some_and(|(a, _)| is_waiting(a.state))
+    }
+
+    /// Chỗ các nút thu nhỏ, phóng to, đóng đang nhìn thấy ở sát mép trên màn hình này, theo px logic từ mép trái.
+    fn caption_zones(&self, mon: MonitorId) -> Vec<(f32, f32)> {
+        let Some(m) = self.monitors.get(mon).filter(|_| !self.config.bar_below()) else { return Vec::new() };
+        let (screen, k) = (m.rect, m.scale.max(0.5));
+        let px = |v: f32| (v * k).round() as i32;
+        let holds = |r: &Rect, x: i32, y: i32| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+        // Danh sách xếp từ cửa sổ trước ra sau, nên nút bị cửa sổ đứng trước đè lên thì coi như không có.
+        self.state.bar_windows.iter().enumerate()
+            .filter(|&(i, &(_, _, r))| {
+                let (x, y) = (r.x + r.w - px(23.0), r.y.max(screen.y) + px(14.0));
+                r.y < screen.y + px(26.0) && holds(&screen, x, y) && holds(&r, x, y)
+                    && !self.state.bar_windows[..i].iter().any(|(_, _, front)| holds(front, x, y))
+            })
+            .map(|(_, &(_, _, r))| {
+                let right = (r.x + r.w - screen.x) as f32 / k;
+                (right - CAPTION_W - CAPTION_GAP, right + CAPTION_GAP)
+            })
+            .collect()
+    }
+
+    /// Khoảng trống gần giữa mép trên nhất mà viên thuốc nằm vào không đè lên nút cửa sổ nào. `None` là cả mép đều trống.
+    pub fn capsule_room(&self, mon: MonitorId) -> Option<(f32, f32)> {
+        let mut zones = self.caption_zones(mon);
+        let m = self.monitors.get(mon).filter(|_| !zones.is_empty())?;
+        let width = m.rect.w as f32 / m.scale.max(0.5);
+        zones.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut rooms = Vec::with_capacity(zones.len() + 1);
+        let mut from = 0.0_f32;
+        for (left, right) in zones {
+            rooms.push((from, left));
+            from = from.max(right);
+        }
+        rooms.push((from, width));
+        // Chọn theo một cỡ cố định, để viên thuốc to nhỏ thế nào cũng ở nguyên một phía.
+        let away = |&(a, b): &(f32, f32)| (a + 50.0 - width * 0.5).max(width * 0.5 - b + 50.0).max(0.0);
+        rooms.into_iter().filter(|(a, b)| b - a >= CAPSULE_ROOM).min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+
+    /// Chuột ở ngang cụm nút của một cửa sổ sát mép trên: người dùng đang tìm nút chứ không vuốt mở thanh.
+    pub fn over_caption(&self, mon: MonitorId, x: f32) -> bool {
+        self.caption_zones(mon).iter().any(|&(a, b)| x >= a && x < b)
     }
 
     /// Có cửa sổ nào nằm vào dải của thanh trên màn hình này không.
@@ -5581,6 +5629,33 @@ mod tests {
         let at = |e: &Effect| fx.iter().position(|x| x == e);
         assert!(at(&Effect::Activate(2)).unwrap() < at(&Effect::OpenAgent("claude:r".into())).unwrap());
         assert!(app.on(2, Msg::Do(0, Action::AgentClick("antigravity:x".into()))).contains(&Effect::OpenAgent("antigravity:x".into())));
+    }
+
+    #[test]
+    fn capsule_room_leaves_caption_buttons_free() {
+        let mut app = mk_app();
+        app.monitors = vec![
+            MonitorInfo { rect: Rect { x: 0, y: 0, w: 1920, h: 1080 }, scale: 1.0, hz: 60 },
+            MonitorInfo { rect: Rect { x: 1920, y: 0, w: 2880, h: 1620 }, scale: 1.5, hz: 60 },
+        ];
+        let win = |mon: usize, x, y, w| (mon, false, Rect { x, y, w, h: 1000 });
+        // Phóng to hết màn hình: nút ở góc, giữa mép vẫn trống nên viên thuốc không phải nhích.
+        app.state.bar_windows = vec![win(0, 0, 0, 1920)];
+        assert_eq!(app.capsule_room(0), Some((0.0, 1776.0)));
+        // Nửa trái: nút nằm ngay trước giữa màn hình, khoảng gần nhất là bên phải nút.
+        app.state.bar_windows = vec![win(0, 0, 0, 960), win(0, 960, 0, 960)];
+        assert_eq!(app.capsule_room(0), Some((966.0, 1776.0)));
+        assert!(app.over_caption(0, 940.0) && !app.over_caption(0, 1000.0) && !app.over_caption(0, 700.0));
+        // Cửa sổ khác đè lên trước thì nút đó không còn thấy.
+        app.state.bar_windows = vec![win(0, 500, 0, 900), win(0, 0, 0, 960)];
+        assert!(!app.over_caption(0, 940.0));
+        // Cửa sổ nằm thấp hoặc ở màn hình khác thì không liên quan.
+        app.state.bar_windows = vec![win(0, 0, 200, 960), win(1, 1920, 0, 1440)];
+        assert_eq!(app.capsule_room(0), None);
+        // Màn hình 150%: 960 px logic là giữa, nút của cửa sổ nửa trái cũng kết thúc ở đó.
+        assert_eq!(app.capsule_room(1), Some((966.0, 1920.0)));
+        app.state.bar_windows.clear();
+        assert_eq!(app.capsule_room(0), None);
     }
 
     #[test]

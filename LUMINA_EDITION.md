@@ -24,7 +24,7 @@ Dự án này kế thừa mã nguồn, kiến trúc 4 tầng (`core` → `platfo
 
 6. **Bàn làm việc nhúng**: bo cắm qua USB (tên chip, cổng COM, chương trình đang dùng) ở trang Cổng dev, báo khi cắm và rút. PlatformIO, ESP-IDF, esptool, Arduino CLI, west, Cargo, CMake và Ninja hiện trên viên thuốc khi chạy quá 6 giây, xong hay lỗi lấy theo mã thoát. Pilune không mở cổng COM, vì mở cổng làm ESP32 khởi động lại.
 
-7. **Không che tab**: có cửa sổ bên dưới thì viên thuốc thu thành một mẩu nhỏ ở mép trên, rê chuột vào mới mở đủ chữ.
+7. **Không che tab**: có cửa sổ bên dưới thì viên thuốc thu thành một mẩu nhỏ ở mép trên, rê chuột vào mới mở đủ chữ. Cửa sổ nào có nút thu nhỏ, phóng to, đóng nằm gần giữa mép trên thì viên thuốc và tin báo đứng né sang bên, và rê chuột lên cụm nút đó không tính là vuốt mở thanh.
 
 8. **AI xong thì báo**: tin "Opus đã xong" kèm tên phiên hiện ra cả khi thanh đang ẩn. Hết tin, viên thuốc giữ chữ "đã xong" tối đa 10 phút (2 phút nếu còn AI khác đang chạy). Bấm vào là mở cửa sổ của AI đó, bấm ✕ là tắt chữ mà không mở gì.
 

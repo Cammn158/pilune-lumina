@@ -255,6 +255,15 @@ pub fn lumina_zone(screen_w: f32) -> (f32, f32) {
     ((screen_w - w) * 0.5, w)
 }
 
+/// Nhích khung sang bên cho khỏi đè nút cửa sổ. Khung to ra thì vẫn ở cùng một phía và chứa trọn khung nhỏ, nên
+/// viên thuốc mở rộng dưới chuột không trượt khỏi chuột.
+fn clear_of_captions(cx: &Cx, r: RectF) -> RectF {
+    match cx.app.capsule_room(cx.monitor) {
+        Some((a, b)) => RectF { x: r.x.min(b - r.w).max(a), ..r },
+        None => r,
+    }
+}
+
 /// Viên thuốc lúc không có agent nào.
 fn idle_capsule(cx: &Cx, arrow: &'static str) -> Node<Action> {
     let accent = cx.theme().accent;
@@ -332,6 +341,11 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let (zone_x, zone_w) = lumina_zone(screen_w);
     let mut sensor = edge_strip(cx, zone_w, true);
     sensor.rect.x = zone_x;
+    // Dải cảm biến cũng chừa cụm nút ra, để rê lên nút ✕ không làm viên thuốc mở rộng.
+    if let Some((a, b)) = cx.app.capsule_room(cx.monitor) {
+        let (left, right) = (zone_x.max(a), (zone_x + zone_w).min(b));
+        if right > left { (sensor.rect.x, sensor.rect.w) = (left, right - left); }
+    }
     sensor.enter = Some(Action::LuminaWake(true));
     sensor.leave = Some(Action::LuminaWake(false));
     // Pill đang báo tin ở đúng chỗ này, viên thuốc nhường cho tới khi tin hết giờ.
@@ -361,7 +375,7 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let w = rest + (316.0_f32.max(rest) - rest) * ease;
     // Dòng chữ trên tab trình duyệt bắt đầu ở khoảng 13 px, bản nhỏ dừng trước chỗ đó.
     let (h, y) = if small { (13.0, 0.0) } else { (23.0 + 10.0 * ease, 3.0 + 8.0 * ease) };
-    let rect = at_edge(cx, centered(screen_w, y, (w, h)));
+    let rect = at_edge(cx, clear_of_captions(cx, centered(screen_w, y, (w, h))));
 
     let theme = cx.theme();
     let accent = theme.accent;
@@ -637,7 +651,8 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let notch = cx.notch();
     let y = cx.bar_gap();
     // Thanh đang ẩn mà có cửa sổ bên dưới: tin nép sát mép cho khỏi đè xuống thanh địa chỉ.
-    let news_y = if cx.app.config.bar.lumina_reveal && cx.app.bar_tucked(cx.monitor) && cx.app.window_under_bar(cx.monitor) { y.min(2.0) } else { y };
+    let over_window = cx.app.config.bar.lumina_reveal && !cx.apart() && cx.app.bar_tucked(cx.monitor) && cx.app.window_under_bar(cx.monitor);
+    let news_y = if over_window { y.min(2.0) } else { y };
     let mut out = match open_place(cx) {
         Some(Place::Panel(page)) => vec![grown(cx, view::panel(cx, *page), screen_w, y)],
         Some(Place::Chat) => vec![grown(cx, view::ask::panel(cx), screen_w, y)],
@@ -645,7 +660,8 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         _ => {
             let mut body = view::pill_body(cx).wheel(view::bar_wheel);
             let size = layout(cx.ink, &body, screen_w, 100.0).rect;
-            let rect = at_edge(cx, centered(screen_w, news_y, (size.w, size.h)));
+            let rect = centered(screen_w, news_y, (size.w, size.h));
+            let rect = at_edge(cx, if over_window { clear_of_captions(cx, rect) } else { rect });
             let (fill, radius) = lift(&mut body);
             let mut main = frame(Key::of("pill"), rect, body);
             let slide = slide_edge(cx, screen_w, rect);

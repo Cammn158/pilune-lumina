@@ -27,7 +27,7 @@ pub fn changed(tab: Tab, cfg: &Config) -> Vec<Field> {
         },
         Tab::Walls => check! { wallpaper { folder } },
         Tab::Pill => check! { pill { shape, edge, reserve_space, hide_after, stay_for_music, open_by, opacity, tiles, pages, lyrics_page_removed } clipboard { enabled } },
-        Tab::Music => check! { music { lyrics, motion_cover, album_background, cover_quality } },
+        Tab::Music => check! { music { lyrics, motion_cover, album_background, cover_quality, lyric_offset_ms } },
         Tab::Alerts => {
             check! { pill { notice_seconds, hide_banners, ignored_apps, download_notices } downloads { folder, use_hyperdownload } }
         }

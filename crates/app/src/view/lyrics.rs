@@ -2,7 +2,7 @@
 use super::panel::{HOME_HEADER_H, home_media};
 use super::{Cx, ellipsis, icon_button, small_button};
 use pilune_core::color::{MUTED, WHITE};
-use pilune_core::lyrics::{LEAD, LyricDo as Do, Lyrics, guess_words, media_position, track_key};
+use pilune_core::lyrics::{LyricDo as Do, Lyrics, guess_words, track_key};
 use pilune_core::msg::Action;
 use pilune_core::t;
 use pilune_ui::layout;
@@ -66,7 +66,7 @@ pub fn lyrics(cx: &Cx, w: f32, max_h: f32) -> Node<Action> {
             Some(Some(lyr)) if !lyr.lines.is_empty() => {
                 let footer = footer(cx, lyr.plain);
                 let footer_h = if footer.is_some() { 44_f32.min(room * 0.45) } else { 0. };
-                let view = verses(cx, lyr, media_position(m, app.now), key.id(), w, room - footer_h);
+                let view = verses(cx, lyr, app.lyric_position(m, app.now), key.id(), w, room - footer_h);
                 if let Some(footer) = footer { col([view, footer.size(w, footer_h)]) } else { view }
             }
             _ => {
@@ -99,10 +99,30 @@ fn footer(cx: &Cx, plain: bool) -> Option<Node<Action>> {
         kids.push(icon_button("f-dismiss", 14., t!("Đóng", "Close"), Action::Lyric(Do::Menu(i))));
     } else if plain {
         kids.push(text(t!("Lời không theo nhạc", "Unsynced lyrics"), 13., 500).color(WHITE.alpha(0.72)));
-    } else if state.preview.is_some() {
-        kids.push(small_button(t!("Theo nhạc", "Follow"), Action::Lyric(Do::Follow)));
     } else {
-        return None;
+        if state.preview.is_some() {
+            kids.push(small_button(t!("Theo nhạc", "Follow"), Action::Lyric(Do::Follow)));
+        }
+        let track_off = cx.app.media.as_ref().and_then(track_key).map_or(0, |k| state.offset(&k));
+        let total_off = cx.app.config.music.lyric_offset_ms.saturating_add(track_off);
+        let pill_btn = |label: String, tip: &str, act: Do, accent: bool| {
+            row([text(label, 12.5, 600).color(if accent { cx.theme().accent } else { WHITE })])
+                .center()
+                .h(Len::Px(26.))
+                .pad(9., 0., 9., 0.)
+                .radius(9.)
+                .bg(if accent { cx.theme().accent.alpha(0.2) } else { WHITE.alpha(0.1) })
+                .hover(WHITE.alpha(0.18))
+                .button(tip, Action::Lyric(act))
+        };
+        let fmt_off = if total_off == 0 {
+            "0.0s".into()
+        } else {
+            format!("{:+.1}s", total_off as f32 / 1000.0)
+        };
+        kids.push(pill_btn("−0.5s".into(), t!("Lùi lời chậm lại 0,5 giây", "Delay lyrics by 0.5s"), Do::Shift(-500), false));
+        kids.push(pill_btn(fmt_off, t!("Đặt lại độ lệch bài này", "Reset track lyric offset"), Do::ResetOffset, track_off != 0));
+        kids.push(pill_btn("+0.5s".into(), t!("Đẩy lời sớm hơn 0,5 giây", "Advance lyrics by 0.5s"), Do::Shift(500), false));
     }
     Some(row(kids).gap(8.).center().pad(24., 0., 24., 8.))
 }
@@ -112,8 +132,7 @@ fn verses(cx: &Cx, lyr: &Lyrics, pos: u64, id: u64, w: f32, h: f32) -> Node<Acti
     let m = app.media.as_ref().unwrap();
     let animated = app.config.bar.slide != 0 && !app.reduced_motion;
     let moving = m.playing && animating(cx);
-    let time = pos.saturating_add(if moving { LEAD } else { 0 });
-    let active = lyr.lines.partition_point(|l| l.at <= time).checked_sub(1);
+    let active = lyr.lines.partition_point(|l| l.at <= pos).checked_sub(1);
     let focus = app.lyrics.preview.unwrap_or(if lyr.plain { 0 } else { active.unwrap_or(0) }).min(lyr.lines.len() - 1);
     let intro = !lyr.plain && active.is_none() && app.lyrics.preview.is_none();
     let style = TextStyle { lines: 12, line: 1.26, ..TextStyle::new(24., 700) };

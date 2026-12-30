@@ -134,7 +134,7 @@ pub(crate) fn install_waiting() -> bool {
         fs::read_to_string(&config_path)
             .ok()
             .and_then(|s| pilune_core::config::parse(&s).ok())
-            .map_or(true, |c| c.updates.auto)
+            .is_none_or(|c| c.updates.auto)
     };
     install_from(&folder(&target.local_dir), CURRENT, auto, |setup| run_setup(setup, "--silent"))
 }

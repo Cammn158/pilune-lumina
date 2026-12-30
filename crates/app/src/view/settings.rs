@@ -2983,11 +2983,35 @@ fn music(cx: &Cx) -> Vec<N> {
     let quality = |label: &'static str, q: CoverQuality| {
         (label, c.music.cover_quality == q, put("music", "cover_quality", Value::Text(q.key().into())))
     };
+    let off = c.music.lyric_offset_ms.clamp(-10_000, 10_000);
+    let off_step = |label: &str, name: &str, enabled: bool, next: i32| {
+        let mut btn = row([text(label, 15.0, 600).color(if enabled { WHITE } else { MUTED })])
+            .size(30.0, 30.0)
+            .center()
+            .bg(WHITE.alpha(if enabled { 0.12 } else { 0.05 }))
+            .radius(8.0);
+        if enabled {
+            btn = btn.hover(WHITE.alpha(0.18)).button(name, put("music", "lyric_offset_ms", Value::Int(i64::from(next))));
+        }
+        btn
+    };
+    let off_text = if off == 0 { "0 ms".into() } else { format!("{off:+} ms") };
+    let offset_ctrl = row([
+        off_step("−", t!("Lùi lời chậm lại 100 ms", "Delay lyrics by 100 ms"), off > -10_000, (off - 100).max(-10_000)),
+        row([text(off_text, 13.0, 600)]).w(Len::Px(74.0)).center(),
+        off_step("+", t!("Đẩy lời sớm hơn 100 ms", "Advance lyrics by 100 ms"), off < 10_000, (off + 100).min(10_000)),
+    ])
+    .gap(4.0);
     vec![
         group(
             t!("Nhạc", "Music"),
             vec![
                 toggle(cx, t!("Lời bài hát", "Lyrics"), t!("Hiện lời theo nhạc trên pill. Tìm lời qua LRCLIB.", "Show synced lyrics on the pill using LRCLIB."), c.music.lyrics, "music", "lyrics"),
+                setting(
+                    t!("Bù độ trễ lời", "Lyrics timing offset"),
+                    t!("Số âm lùi lời chậm lại khi lời chạy sớm hơn nhạc", "Negative delays lyrics when they appear too early"),
+                    offset_ctrl,
+                ),
                 toggle(
                     cx,
                     t!("Bìa album động", "Animated art"),

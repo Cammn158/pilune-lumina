@@ -20,7 +20,7 @@ use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUnini
 /// Cửa sổ gộp các sự kiện nhạc tới dồn liên tiếp.
 const COALESCE: Duration = Duration::from_millis(150);
 /// Sai lệch vị trí tối thiểu để phát lại `Event::Media` khi nhạc đang phát.
-const POSITION_DRIFT_MS: Ms = 300;
+const POSITION_DRIFT_MS: Ms = 45;
 /// App nhạc cần chừng này để nhảy tới chỗ vừa tua rồi mới báo số mới.
 const SETTLE_MS: Ms = 1_000;
 /// Nhạc vừa tạm dừng vẫn giữ chỗ chừng này trước khi nhường cho video đang phát.
@@ -1365,9 +1365,9 @@ mod tests {
         assert_eq!(first.position, 12_000);
         assert_eq!(first.at, 50_000);
 
-        // 1 giây sau, vị trí trôi đúng theo thời gian (lệch 200 ms < 300 ms) -> không gửi lại Event::Media.
+        // 1 giây sau, vị trí trôi trong ngưỡng sai số (< 45 ms) -> không gửi lại Event::Media.
         let drift_small = state.apply(
-            Some(sample_raw("Bài C", 13_200, ft0 + 10_000_000, false)),
+            Some(sample_raw("Bài C", 13_020, ft0 + 10_000_000, false)),
             51_000,
             ft0 + 10_000_000,
             65,
@@ -1377,9 +1377,9 @@ mod tests {
         assert!(drift_small.is_none());
 
         // Tua ngắn cũng có thể sang câu khác.
-        let short = state.apply(Some(sample_raw("Bài C", 13_600, ft0 + 10_000_000, false)),
+        let short = state.apply(Some(sample_raw("Bài C", 13_080, ft0 + 10_000_000, false)),
             51_000, ft0 + 10_000_000, 65, || None, counting_decode).flatten().unwrap();
-        assert_eq!(short.position, 13_600);
+        assert_eq!(short.position, 13_080);
         assert_eq!(resolve_position(10_000, ft0 + 8_000_000, ft0, true, 60_000), 10_000);
 
         let jumped = state

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use pilune_core::data::DeviceKind;
 use pilune_core::t;
 use pilune_core::widget::machine::{BatteryLevel, DeviceBattery};
+use windows::Foundation::Collections::IVectorView;
 use windows::Gaming::Input::RawGameController as Pad;
 use windows::System::Power::BatteryStatus;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -63,6 +64,7 @@ const PID_JOYCON_GRIP: u16 = 0x200E;
 
 const PS_INPUT_CRC32_SEED: u8 = 0xA1;
 
+const MAX_CONTROLLERS: u32 = 64;
 const XUSER_MAX_COUNT: u8 = 4;
 const BATTERY_DEVTYPE_GAMEPAD: u8 = 0x00;
 const BATTERY_TYPE_DISCONNECTED: u8 = 0x00;
@@ -183,6 +185,12 @@ struct CachedHid {
     silent_until: Option<Instant>,
 }
 
+/// Reads a WinRT list by index to avoid endless `GetMany` iteration on Windows game controllers.
+fn items<T: windows::core::RuntimeType + 'static>(list: &IVectorView<T>) -> Vec<T> {
+    let count = list.Size().unwrap_or(0).min(MAX_CONTROLLERS);
+    (0..count).filter_map(|i| list.GetAt(i).ok()).collect()
+}
+
 /// Stateful gamepad battery reader shared across refreshes on the battery watcher thread.
 #[derive(Default)]
 pub(crate) struct Reader {
@@ -219,7 +227,7 @@ impl Reader {
     }
 
     fn detect(&mut self, now: Instant) -> Vec<DetectedPad> {
-        let raw_pads: Vec<Pad> = Pad::RawGameControllers().map(|v| v.into_iter().collect()).unwrap_or_default();
+        let raw_pads = Pad::RawGameControllers().map(|v| items(&v)).unwrap_or_default();
         let raw_ids: Vec<(u16, u16)> = raw_pads
             .iter()
             .filter_map(|p| Some((p.HardwareVendorId().ok()?, p.HardwareProductId().ok()?)))

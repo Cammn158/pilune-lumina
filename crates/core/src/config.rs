@@ -496,6 +496,8 @@ pub struct MusicConfig {
     pub album_background: AlbumBackground,
     /// Độ nét bìa động: `"saver"` (360), `"vua"` (486), `"net"` (768).
     pub cover_quality: CoverQuality,
+    /// Bù độ trễ lời bài hát toàn cục tính theo ms (`-10000..=10000`). Âm = lùi lời chậm lại, dương = đẩy sớm lên.
+    pub lyric_offset_ms: i32,
 }
 
 impl Default for MusicConfig {
@@ -505,6 +507,7 @@ impl Default for MusicConfig {
             motion_cover: true,
             album_background: AlbumBackground::WholePanel,
             cover_quality: CoverQuality::Medium,
+            lyric_offset_ms: 0,
         }
     }
 }
@@ -1470,6 +1473,8 @@ motion_cover = true
 album_background = \"whole_panel\"
 # Moving cover size: \"saver\" (360), \"medium\" (486) or \"sharp\" (768).
 cover_quality = \"medium\"
+# Global lyrics timing offset in ms (-10000 to 10000). Negative delays lyrics; positive advances them.
+lyric_offset_ms = 0
 
 [clock]
 # 12-hour clock.
@@ -1746,6 +1751,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     }
     cfg.pill.notice_seconds = cfg.pill.notice_seconds.clamp(3, 15);
     cfg.pill.opacity = cfg.pill.opacity.min(100);
+    cfg.music.lyric_offset_ms = cfg.music.lyric_offset_ms.clamp(-10_000, 10_000);
     cfg.appearance.glass_blur = cfg.appearance.glass_blur.min(100);
     cfg.appearance.glass_tint = cfg.appearance.glass_tint.min(100);
     cfg.appearance.glass_saturation = cfg.appearance.glass_saturation.min(100);

@@ -52,6 +52,11 @@ pub fn media_position(media: &Media, now: Ms) -> Ms {
     if media.length > 0 { pos.min(media.length) } else { pos }
 }
 
+/// Áp độ lệch thời gian lời bài hát (ms): âm = lùi lời chậm lại, dương = đẩy lời sớm lên.
+pub fn apply_offset(pos: Ms, offset_ms: i64) -> Ms {
+    pos.saturating_add_signed(offset_ms)
+}
+
 /// Đọc chuỗi LRC (`syncedLyrics`) thành danh sách câu theo thời gian.
 pub fn parse_lrc(raw: &str) -> Lyrics {
     let mut offset_ms: i64 = 0;
@@ -372,6 +377,7 @@ impl Lyrics {
 #[derive(Default)]
 pub struct LyricsState {
     cache: VecDeque<(TrackKey, Option<Lyrics>)>,
+    offsets: VecDeque<(TrackKey, i32)>,
     pending: Option<TrackKey>,
     failed: VecDeque<TrackKey>,
     pub preview: Option<usize>,
@@ -439,12 +445,26 @@ impl LyricsState {
         let lyr = self.get(&track_key(media)?)?.as_ref()?;
         Some(&lyr.lines[lyr.typical?].text)
     }
+
+    pub fn offset(&self, key: &TrackKey) -> i32 {
+        self.offsets.iter().find(|(k, _)| k == key).map_or(0, |(_, v)| *v)
+    }
+
+    pub fn shift_offset(&mut self, key: TrackKey, delta_ms: i32) {
+        let next = self.offset(&key).saturating_add(delta_ms).clamp(-15_000, 15_000);
+        self.offsets.retain(|(k, _)| k != &key);
+        if next != 0 {
+            self.offsets.push_front((key, next));
+            self.offsets.truncate(CACHE_MAX);
+        }
+    }
+
+    pub fn reset_offset(&mut self, key: &TrackKey) {
+        self.offsets.retain(|(k, _)| k != key);
+    }
 }
 
 const LONG_REST: Ms = 8_000;
-
-/// Trượt sớm một chút để câu tới điểm sáng đúng nhịp.
-pub const LEAD: Ms = 280;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LyricDo {
@@ -453,6 +473,8 @@ pub enum LyricDo {
     Menu(usize),
     Copy(bool),
     Seek(u64, usize),
+    Shift(i32),
+    ResetOffset,
     Retry,
     Enable,
 }
@@ -680,7 +702,7 @@ mod tests {
         app.on(3, open(Page::Lyrics));
         assert_eq!(app.page_index(), 1);
         assert!(!app.lyrics_from_media());
-        assert_eq!(app.wake_deadlines(3)[0], Some(3000 - LEAD));
+        assert_eq!(app.wake_deadlines(3)[0], Some(3000));
         app.on(4, Msg::Do(0, Action::Settings(crate::settings::Do::PillPage(0))));
         assert_eq!(app.open.as_ref().unwrap().place, Place::Panel(Page::Home));
         assert_eq!(app.wake_deadlines(4)[0], None);
@@ -712,9 +734,9 @@ mod tests {
             let song = parse_lrc("[00:00]A\n[00:05]B\n[00:09]C");
             app.on(0, Msg::Event(Event::Lyrics(key, Some(song))));
             let scroll = || Msg::Do(0, Action::Lyric(LyricDo::Scroll(-1)));
-            // Trang đã trượt đến B ở mốc 5000 - LEAD.
+            // Câu A vẫn đang hát cho đến đúng mốc 5000.
             app.on(4900, scroll());
-            assert_eq!(app.lyrics.preview, Some(2));
+            assert_eq!(app.lyrics.preview, Some(1));
             app.on(4901, Msg::Do(0, Action::Lyric(LyricDo::Follow)));
             app.config.bar.slide = 0;
             app.on(4902, scroll());
@@ -741,7 +763,7 @@ mod tests {
         app.on(0, Msg::Do(0, Action::Open(Place::Panel(Page::Lyrics))));
         let song = parse_lrc("[00:01]Gió\n[00:05]Đồi\n[00:09]Đá");
         let fx = app.on(0, Msg::Event(Event::Lyrics(key.clone(), Some(song))));
-        assert!(fx.contains(&Effect::Wake(Some(1000 - LEAD))));
+        assert!(fx.contains(&Effect::Wake(Some(1000))));
         let act = |d| Msg::Do(0, Action::Lyric(d));
         app.on(1200, Msg::Event(Event::Wake));
         assert_eq!(app.current_lyric(), Some("Gió"));

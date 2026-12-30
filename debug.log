@@ -1,4 +1,0 @@
-[2026-12-30/ 09:24:18.170:INFO:selfupdate_helper_win.cc(214)] Current user isNon-Admin
-[2026-12-30/ 09:24:18.180:INFO:selfupdate_helper_win.cc(365)] Self Update Task Started Event Handle= 0000000000000338
-[2026-12-30/ 09:24:18.182:INFO:selfupdate_helper_win.cc(490)] Triggering Application Event hEventLog = 0000021C3A604680
-[2026-12-30/ 09:24:18.246:INFO:selfupdate_helper_win.cc(511)] RunSelfUpdateTask: foundTask = 1 succeded = 1

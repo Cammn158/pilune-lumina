@@ -1052,6 +1052,16 @@ impl App {
         }
     }
 
+    pub fn lyric_offset_ms(&self, key: &lyrics::TrackKey) -> i32 {
+        self.config.music.lyric_offset_ms.saturating_add(self.lyrics.offset(key))
+    }
+
+    pub fn lyric_position(&self, m: &Media, now: Ms) -> Ms {
+        let pos = lyrics::media_position(m, now);
+        let Some(key) = lyrics::track_key(m) else { return pos };
+        lyrics::apply_offset(pos, i64::from(self.lyric_offset_ms(&key)))
+    }
+
     /// Câu lời đang hát ở thời điểm hiện tại. `None` khi tắt lời, không có lời, trước câu đầu hoặc đoạn không lời.
     pub fn current_lyric(&self) -> Option<&str> {
         if !self.config.music.lyrics {
@@ -1059,7 +1069,7 @@ impl App {
         }
         let m = self.media.as_ref()?;
         let key = lyrics::track_key(m)?;
-        let pos = lyrics::media_position(m, self.now);
+        let pos = self.lyric_position(m, self.now);
         self.lyrics.get(&key)?.as_ref()?.line_at(pos)
     }
 
@@ -1085,7 +1095,7 @@ impl App {
     /// Câu quyết định bề rộng pill lúc đang có lời, xem [`LyricsState::typical_long_line`]. Đoạn dạo dài thì `None`.
     pub fn lyric_for_width(&self) -> Option<&str> {
         let m = self.media.as_ref().filter(|_| self.config.music.lyrics)?;
-        if self.lyrics.get(&lyrics::track_key(m)?)?.as_ref()?.rests_at(lyrics::media_position(m, self.now)) {
+        if self.lyrics.get(&lyrics::track_key(m)?)?.as_ref()?.rests_at(self.lyric_position(m, self.now)) {
             return None;
         }
         self.lyrics.typical_long_line(m)
@@ -1216,14 +1226,11 @@ impl App {
         let lyr = self.lyrics.get(&key)?.as_ref()?;
         if lyr.plain { return None; }
         let pos = lyrics::media_position(m, now);
-        let next = |lead: Ms| {
-            let target = |l: &lyrics::LyricLine| l.at.saturating_sub(lead);
-            let idx = lyr.lines.partition_point(|l| target(l) <= pos);
-            let at = target(lyr.lines.get(idx)?);
-            (m.length == 0 || at <= m.length).then(|| now.saturating_add(at - pos))
-        };
-        let lead = if !self.reduced_motion && self.config.bar.slide != 0 { lyrics::LEAD } else { 0 };
-        [if pill { next(0) } else { None }, if page { next(lead) } else { None }].into_iter().flatten().min()
+        let shift = -i64::from(self.lyric_offset_ms(&key));
+        let target = |l: &lyrics::LyricLine| l.at.saturating_add_signed(shift);
+        let idx = lyr.lines.partition_point(|l| target(l) <= pos);
+        let at = target(lyr.lines.get(idx)?);
+        (m.length == 0 || at <= m.length).then(|| now.saturating_add(at - pos))
     }
 
     fn lyric_action(&mut self, action: lyrics::LyricDo, fx: &mut Vec<Effect>) {
@@ -1243,9 +1250,7 @@ impl App {
         let Some(Some(lyr)) = self.lyrics.get(&key) else { return };
         match action {
             Scroll(step) => {
-                // Bắt đầu từ câu đang sáng trên trang, kể cả lúc trượt sớm trước mốc hát.
-                let lead = if m.playing && !self.reduced_motion && self.config.bar.slide != 0 { lyrics::LEAD } else { 0 };
-                let pos = lyrics::media_position(m, self.now).saturating_add(lead);
+                let pos = self.lyric_position(m, self.now);
                 let active = lyr.lines.partition_point(|l| l.at <= pos).saturating_sub(1);
                 let from = self.lyrics.preview.unwrap_or(if lyr.plain { 0 } else { active });
                 let to = from.saturating_add_signed(-(step as isize)).min(lyr.lines.len().saturating_sub(1));
@@ -1268,13 +1273,16 @@ impl App {
             }
             Seek(id, i) if id == key.id() && !lyr.plain && m.can_seek && m.length > 0 => {
                 let Some(line) = lyr.lines.get(i) else { return };
-                let at = line.at.min(m.length);
+                let shift = -i64::from(self.lyric_offset_ms(&key));
+                let at = line.at.saturating_add_signed(shift).min(m.length);
                 self.lyrics.follow();
                 if let Some(m) = &mut self.media {
                     (m.position, m.at) = (at, self.now);
                     self.state.seek_send = Some(self.now.saturating_add(SEEK_DELAY_MS));
                 }
             }
+            Shift(delta) if !lyr.plain => self.lyrics.shift_offset(key, delta),
+            ResetOffset if !lyr.plain => self.lyrics.reset_offset(&key),
             _ => {}
         }
     }

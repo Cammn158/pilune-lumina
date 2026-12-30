@@ -316,6 +316,9 @@ fn capsule_clock(cx: &Cx, size: f32) -> Option<Node<Action>> {
 
 /// Thông báo đã lướt qua mà bạn chưa xem. Bấm vào thì mở danh sách.
 fn unseen_bell(cx: &Cx, size: f32) -> Option<Node<Action>> {
+    if cx.apart() {
+        return None;
+    }
     let n = cx.app.unseen_notices(cx.monitor);
     let accent = cx.theme().accent;
     (n > 0).then(|| {
@@ -457,10 +460,11 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let charge = cx.app.reveal_charge_on(cx.monitor).min(100);
     let t_raw = f32::from(charge) / 100.0;
     let ease = t_raw * t_raw * (3.0 - 2.0 * t_raw);
-    let agent = cx.app.agent_shown();
+    let apart = cx.apart();
+    let agent = (!apart).then(|| cx.app.agent_shown()).flatten();
     let small = charge == 0 && cx.app.capsule_small(cx.monitor);
     let arrow = if cx.below() { "f-chevron-up" } else { "f-chevron-down" };
-    let song = cx.app.capsule_song();
+    let song = (!apart).then(|| cx.app.capsule_song()).flatten();
     let tiny = small.then(|| tiny_capsule(cx, song, agent, arrow));
     let rest = match (&tiny, agent) {
         // Bản nhỏ rộng vừa đủ chữ, để chắn ít tab nhất.

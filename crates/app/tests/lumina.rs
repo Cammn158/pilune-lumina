@@ -275,3 +275,31 @@ fn agent_and_board_pages() {
         save_png(&paint(&ink, &sheet, &laid, 1.4), &std::path::Path::new(&dir).join("trang.png")).unwrap();
     }
 }
+
+#[test]
+fn apart_pill_does_not_duplicate_song_or_agent_on_tucked_bar() {
+    use pilune_core::config::{Edge, PillEdge};
+    use pilune_ui::node::{Kind, Node};
+
+    fn texts(n: &Node<Action>, out: &mut Vec<String>) {
+        if let Kind::Text(s, _) = &n.kind {
+            out.push(s.clone());
+        }
+        if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind {
+            for c in k {
+                texts(c, out);
+            }
+        }
+    }
+
+    lang::set_english(false);
+    let ink = Ink::new().unwrap();
+    let mut app = base(false);
+    app.config.bar.position = Edge::Top;
+    app.config.pill.edge = PillEdge::Bottom;
+    play(&mut app, "IDK", LONG);
+    let capsule = frames::tucked_frames(&Cx::new(&app, 0, &ink), 1920.).pop().unwrap();
+    let mut out = Vec::new();
+    texts(&capsule.content, &mut out);
+    assert!(out.iter().all(|s| !s.contains("IDK") && !s.contains(LONG) && !s.contains("Opus")), "{out:?}");
+}

@@ -433,6 +433,8 @@ pub enum Do {
     SetMaterial(Material),
     /// Chỉnh ba thanh kéo Kính mờ (`0..=100`).
     SetGlass { blur: Option<u8>, opacity: Option<u8>, tint: Option<u8> },
+    /// Chỉnh độ đục nền của pill và viên thuốc nổi (`0..=100`).
+    SetPillOpacity(u8),
     /// Đặt ba thanh kéo Kính mờ về mặc định.
     ResetGlass,
     /// Đổi mức bo góc khung.
@@ -1074,6 +1076,11 @@ impl App {
                 put(fx, "appearance", "glass_tint", Value::Int(i64::from(d.opacity)));
                 put(fx, "appearance", "glass_saturation", Value::Int(i64::from(d.tint)));
                 self.tint();
+            }
+            Do::SetPillOpacity(v) => {
+                let v = v.min(100);
+                self.config.pill.opacity = v;
+                put(fx, "pill", "opacity", Value::Int(i64::from(v)));
             }
             Do::SetCorners(c) => {
                 self.config.appearance.corners = c;

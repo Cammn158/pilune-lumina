@@ -1701,6 +1701,17 @@ fn glass_slider(name: &str, value: u8, slot: u64, accent: Color) -> N {
     row([bar, num]).gap(6.0).align(Align::Center)
 }
 
+fn pill_opacity_slider(name: &str, value: u8, accent: Color) -> N {
+    let clamped = value.min(100);
+    let mut bar = track(f32::from(clamped) / 100., accent).drag(10, 10.0, |_, f| {
+        let v = (f * 100.0).round().clamp(0.0, 100.0) as u8;
+        act(Do::SetPillOpacity(v))
+    });
+    bar.label = Some(name.into());
+    let num = row([text(format!("{clamped}%"), 12.5, 600).color(MUTED)]).w(Len::Px(38.0)).justify(Align::End);
+    row([bar, num]).gap(6.0).align(Align::Center)
+}
+
 /// Nhóm "Chủ đề" ở đầu trang Giao diện: lưới 4 cột 16 bộ có sẵn + nút Hoàn tác 10 giây + nút mở Kho chủ đề.
 fn theme_presets_group(cx: &Cx) -> N {
     let cur = cx.app.config.appearance.theme.as_str();
@@ -2927,6 +2938,11 @@ fn pill(cx: &Cx) -> Vec<N> {
     let open = |name, v: OpenBy, key| (name, c.pill.open_by == v, choose("pill", "open_by", key));
     let mut style = vec![
         shapes(cx),
+        setting(
+            t!("Độ đục nền pill", "Pill background opacity"),
+            t!("Kéo thấp để nền viên thuốc và pill trong suốt hơn", "Lower to make the pill and floating capsule more transparent"),
+            pill_opacity_slider(t!("Độ đục nền pill", "Pill background opacity"), c.pill.opacity, cx.theme().accent),
+        ),
         setting(
             t!("Vị trí pill", "Pill position"),
             if cx.apart() { t!("Đứng riêng, lời bài hát có chỗ rộng hơn", "Separate for more lyric space") } else { t!("Nằm giữa thanh", "Center on bar") },

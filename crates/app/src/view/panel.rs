@@ -8,7 +8,7 @@ use pilune_core::data::{
 };
 use pilune_core::fmt;
 use pilune_core::layout::{Cell, Do, Grid, Layout, place};
-use pilune_core::msg::{Action, Card, Page, Place};
+use pilune_core::msg::{Action, Card, Page, Place, Set};
 use pilune_core::settings;
 use pilune_core::widget::{self, WidgetId, days, intern, online, time};
 use pilune_ui::node::{
@@ -1773,11 +1773,29 @@ fn todo_row(cx: &Cx, todo: &Todo) -> Node<Action> {
 // ---- Trang Thông báo ----
 
 fn page_notices(cx: &Cx, max_h: f32) -> Node<Action> {
-    let right = unread(cx).map(|n| {
-        let read = super::small_button(t!("Đã đọc tất cả", "Mark all read"), Action::NoticesRead);
-        row([text(n, 14.0, 500).color(MUTED), read]).gap(10.0)
-    });
-    let header = sub_header_with(t!("Thông báo", "Notifications"), right);
+    let quiet_on = cx.app.control.power.quiet == Some(true);
+    let mute_label = if quiet_on { t!("Đang tắt", "Muted") } else { t!("Tắt thông báo", "Mute") };
+    let mute_color = if quiet_on { cx.theme().accent } else { WHITE };
+    let mute_bg = if quiet_on { cx.theme().accent.alpha(0.22) } else { TILE };
+    let mute_btn = row([icon("f-alert-off", 13.0).color(mute_color), text(mute_label, 12.5, 600).color(mute_color)])
+        .gap(5.0)
+        .h(Len::Px(28.0))
+        .pad(10.0, 0.0, 10.0, 0.0)
+        .bg(mute_bg)
+        .radius(14.0)
+        .hover(WHITE.alpha(0.18))
+        .center()
+        .button(
+            if quiet_on { t!("Bật lại thông báo", "Unmute notifications") } else { t!("Tắt thông báo (Yên lặng)", "Mute notifications (Quiet)") },
+            Action::Set(Set::Quiet(!quiet_on)),
+        );
+
+    let mut right_kids = Vec::new();
+    if unread(cx).is_some() {
+        right_kids.push(super::small_button(t!("Đã đọc tất cả", "Mark all read"), Action::NoticesRead));
+    }
+    right_kids.push(mute_btn);
+    let header = sub_header_with(t!("Thông báo", "Notifications"), Some(row(right_kids).gap(8.0)));
 
     if cx.app.notices.is_empty() {
         return sub_page("notices", header, vec![empty_state(t!("Không có thông báo", "No notifications"))], 2.0, max_h);
@@ -1785,7 +1803,13 @@ fn page_notices(cx: &Cx, max_h: f32) -> Node<Action> {
 
     let now = cx.app.unix();
     let mut items: Vec<Node<Action>> = cx.app.notices.iter().map(|n| notice_row(cx, n, now)).collect();
-    let clear = row([super::small_button(t!("Xoá tất cả", "Clear all"), Action::NoticesClear)]).justify(Align::Center);
+    let has_read = cx.app.notices.iter().any(|n| !cx.app.is_unread(n));
+    let mut footer = Vec::new();
+    if has_read {
+        footer.push(super::small_button(t!("Xoá đã đọc", "Clear read"), Action::NoticesClearRead));
+    }
+    footer.push(super::small_button(t!("Xoá tất cả", "Clear all"), Action::NoticesClear));
+    let clear = row(footer).gap(8.0).justify(Align::Center);
     items.push(clear.w(Len::Fill(1.0)).pad(0.0, 10.0, 0.0, 0.0));
 
     sub_page("notices", header, items, 2.0, max_h)

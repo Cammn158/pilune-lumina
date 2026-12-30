@@ -643,6 +643,7 @@ pub enum Action {
     NoticeClose(u32),
     NoticesRead,
     NoticesClear,
+    NoticesClearRead,
     FocusTodo(u32),
     FocusAnswer(bool),
     FocusBreaks,

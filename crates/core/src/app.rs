@@ -3254,6 +3254,20 @@ impl App {
                 self.notices.clear();
                 fx.push(Effect::CloseNotice(None));
             }
+            Action::NoticesClearRead => {
+                let read_ids: Vec<u32> = self.notices.iter().filter(|n| !self.is_unread(n)).map(|n| n.id).collect();
+                if read_ids.is_empty() {
+                    return;
+                }
+                if self.reply_id().is_some_and(|id| read_ids.contains(&id)) {
+                    self.set_open(None, fx);
+                }
+                self.state.pill.retain_notices(|n| !read_ids.contains(&n.id));
+                self.notices.retain(|n| !read_ids.contains(&n.id));
+                for id in read_ids {
+                    fx.push(Effect::CloseNotice(Some(id)));
+                }
+            }
             Action::FocusTodo(id) => {
                 let Some(todo) = self.saved.todos.iter().find(|t| t.id == id) else {
                     return;

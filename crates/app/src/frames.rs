@@ -100,6 +100,31 @@ pub fn glass_fill(cx: &Cx, fill: Fill) -> Fill {
     Fill::Glass(Box::new(tint))
 }
 
+fn scale_fill_alpha(fill: Fill, scale: f32) -> Fill {
+    match fill {
+        Fill::Color(c) => Fill::Color(c.alpha(c.a * scale)),
+        Fill::Fade(stops) => Fill::Fade(stops.into_iter().map(|(t, c)| (t, c.alpha(c.a * scale))).collect()),
+        Fill::Down(stops) => Fill::Down(stops.into_iter().map(|(t, c)| (t, c.alpha(c.a * scale))).collect()),
+        Fill::Glass(inner) => {
+            if scale <= 0.01 {
+                CLEAR
+            } else {
+                Fill::Glass(Box::new(scale_fill_alpha(*inner, scale)))
+            }
+        }
+        Fill::Pic(p) => Fill::Pic(p),
+    }
+}
+
+fn pill_fill(cx: &Cx, fill: Fill) -> Fill {
+    let base = glass_fill(cx, fill);
+    let pct = cx.app.config.pill.opacity.min(100);
+    if pct >= 100 {
+        return base;
+    }
+    scale_fill_alpha(base, f32::from(pct) / 100.0)
+}
+
 /// Nhân hệ số bo góc khung; hình tròn và viên thuốc (`r >= min(w, h) / 2`) luôn giữ tròn.
 pub fn scale_frame_radius(r: RectF, rad: [f32; 4], factor: f32) -> [f32; 4] {
     if (factor - 1.0).abs() < 0.001 {
@@ -297,6 +322,7 @@ fn unseen_bell(cx: &Cx, size: f32) -> Option<Node<Action>> {
         row([icon("f-alert", size + 1.0).color(accent), text(if n > 9 { "9+".into() } else { n.to_string() }, size, 600).color(accent)])
             .gap(2.0)
             .button(tf!("{n} thông báo chưa xem", "{n} unseen notifications"), Action::Open(Place::Panel(pilune_core::msg::Page::Notices)))
+            .on(Gesture::Right, Action::NoticesRead)
     })
 }
 
@@ -522,17 +548,24 @@ pub fn tucked_frames(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         .on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)));
 
     let away = beyond(cx, rect);
-    let fill = glass_fill(
+    let fill = pill_fill(
         cx,
         Fill::Fade(vec![
             (0.0, theme.top.alpha(0.92)),
             (1.0, theme.deep.alpha(0.96)),
         ]),
     );
+    let shadow = if cx.app.config.pill.opacity < 20 {
+        Shadow::None
+    } else if charge > 20 {
+        Shadow::Large
+    } else {
+        Shadow::Small
+    };
     let capsule = Frame {
         fill,
         radius: [h * 0.5; 4],
-        shadow: if charge > 20 { Shadow::Large } else { Shadow::Small },
+        shadow,
         from: Some(away),
         into: Some(away),
         enter: Some(Action::LuminaWake(true)),
@@ -743,9 +776,10 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
             let slide = slide_edge(cx, screen_w, rect);
             (main.from, main.into) = (slide, slide);
             if notch {
-                (main.fill, main.radius) = (glass_fill(cx, Fill::Color(cx.theme().surface.notch)), against_edge(cx, view::NOTCH_RADIUS));
+                (main.fill, main.radius) = (pill_fill(cx, Fill::Color(cx.theme().surface.notch)), against_edge(cx, view::NOTCH_RADIUS));
             } else {
-                (main.fill, main.radius, main.shadow) = (glass_fill(cx, fill), [radius; 4], bar_shadow(cx));
+                let shadow = if cx.app.config.pill.opacity < 20 { Shadow::None } else { bar_shadow(cx) };
+                (main.fill, main.radius, main.shadow) = (pill_fill(cx, fill), [radius; 4], shadow);
             }
             let main = decorate(cx, main, !notch);
             let mut frames = vec![main];

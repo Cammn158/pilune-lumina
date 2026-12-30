@@ -752,6 +752,9 @@ pub struct PillConfig {
     pub lyrics_page_removed: bool,
     pub shape: Shape,
     pub open_by: OpenBy,
+    /// Độ đục nền của pill và viên thuốc nổi (`0..=100`, mặc định `100`).
+    #[serde(default = "default_pill_opacity")]
+    pub opacity: u8,
     /// Mép màn hình của pill.
     #[serde(default)]
     pub edge: PillEdge,
@@ -798,6 +801,10 @@ fn default_hide() -> u8 {
     5
 }
 
+fn default_pill_opacity() -> u8 {
+    100
+}
+
 fn default_tiles() -> Vec<String> {
     [
         "music", "weather", "timer", "focus", "todos", "notifications", "clipboard", "shelf", "calendar",
@@ -811,6 +818,7 @@ impl Default for PillConfig {
         Self {
             shape: Shape::default(),
             open_by: OpenBy::default(),
+            opacity: default_pill_opacity(),
             edge: PillEdge::default(),
             reserve_space: false,
             hide_after: default_hide(),
@@ -1488,6 +1496,8 @@ week_start = \"monday\"
 shape = \"floating\"
 # How the main panel opens: \"hover\" or \"click\".
 open_by = \"hover\"
+# Background opacity of the pill and floating Lumina capsule, 0 to 100.
+opacity = 100
 # Screen edge of the pill: \"bar\" (in the middle of the bar), \"top\" or \"bottom\".
 edge = \"bar\"
 # When the pill is on another edge than the bar: false lays it over apps and tucks it away until you touch the edge,
@@ -1735,6 +1745,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
         cfg.pill.pages.insert(0, PillPage { id: "lyrics".into(), ..Default::default() });
     }
     cfg.pill.notice_seconds = cfg.pill.notice_seconds.clamp(3, 15);
+    cfg.pill.opacity = cfg.pill.opacity.min(100);
     cfg.appearance.glass_blur = cfg.appearance.glass_blur.min(100);
     cfg.appearance.glass_tint = cfg.appearance.glass_tint.min(100);
     cfg.appearance.glass_saturation = cfg.appearance.glass_saturation.min(100);

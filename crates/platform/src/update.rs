@@ -123,16 +123,20 @@ fn run_setup(path: &Path, arg: &str) -> io::Result<()> {
     Command::new(path).arg(arg).stdin(null()).stdout(null()).stderr(null()).spawn().map(drop)
 }
 
-/// Gọi lúc Pilune vừa mở, trước khi ẩn taskbar. Bản kế thừa riêng tắt tự cài đè từ repo gốc.
+/// Gọi lúc Pilune vừa mở, trước khi ẩn taskbar.
 pub(crate) fn install_waiting() -> bool {
-    if false {
-        let Ok(target) = Target::real() else { return false };
-        if !installed(&target) {
-            return false;
-        }
-        return install_from(&folder(&target.local_dir), CURRENT, || false, |setup| run_setup(setup, "--silent"));
+    let Ok(target) = Target::real() else { return false };
+    if !installed(&target) {
+        return false;
     }
-    false
+    let config_path = target.roaming_dir.join("config.toml");
+    let auto = || {
+        fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|s| pilune_core::config::parse(&s).ok())
+            .map_or(true, |c| c.updates.auto)
+    };
+    install_from(&folder(&target.local_dir), CURRENT, auto, |setup| run_setup(setup, "--silent"))
 }
 
 fn install_from(dir: &Path, current: &str, auto: impl Fn() -> bool, run: impl Fn(&Path) -> io::Result<()>) -> bool {
@@ -376,12 +380,6 @@ pub struct Updater {
 
 impl Updater {
     pub fn start(worker: &Worker, auto: bool, emit: Emit, log: impl Fn(&str, &str) + Send + Sync + 'static) -> Self {
-        #[cfg(not(test))]
-        if true {
-            let _ = (worker, auto, log);
-            emit(Event::Update(Update::Latest));
-            return Self { inner: None, _poll: None };
-        }
         let Some(target) = Target::real().ok().filter(installed) else {
             emit(Event::Update(Update::NotInstalled));
             return Self { inner: None, _poll: None };

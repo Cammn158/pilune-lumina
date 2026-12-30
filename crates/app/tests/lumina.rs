@@ -277,20 +277,9 @@ fn agent_and_board_pages() {
 }
 
 #[test]
-fn apart_pill_does_not_duplicate_song_or_agent_on_tucked_bar() {
+fn apart_pill_hides_tucked_capsule_until_swiping() {
     use pilune_core::config::{Edge, PillEdge};
-    use pilune_ui::node::{Kind, Node};
-
-    fn texts(n: &Node<Action>, out: &mut Vec<String>) {
-        if let Kind::Text(s, _) = &n.kind {
-            out.push(s.clone());
-        }
-        if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind {
-            for c in k {
-                texts(c, out);
-            }
-        }
-    }
+    use pilune_ui::node::Key;
 
     lang::set_english(false);
     let ink = Ink::new().unwrap();
@@ -298,8 +287,13 @@ fn apart_pill_does_not_duplicate_song_or_agent_on_tucked_bar() {
     app.config.bar.position = Edge::Top;
     app.config.pill.edge = PillEdge::Bottom;
     play(&mut app, "IDK", LONG);
-    let capsule = frames::tucked_frames(&Cx::new(&app, 0, &ink), 1920.).pop().unwrap();
-    let mut out = Vec::new();
-    texts(&capsule.content, &mut out);
-    assert!(out.iter().all(|s| !s.contains("IDK") && !s.contains(LONG) && !s.contains("Opus")), "{out:?}");
+    // Lúc nghỉ chỉ giữ dải cảm biến 2 px, tắt hẳn viên thuốc nổi phía trên.
+    let idle = frames::tucked_frames(&Cx::new(&app, 0, &ink), 1920.);
+    assert_eq!(idle.len(), 1);
+    assert_eq!(idle[0].id, Key::of("bar-reveal"));
+    // Khi bắt đầu vuốt sát mép trên thì hiện thanh nạp để bung thanh.
+    app.on(app.now + 10, Msg::Do(0, Action::BarSwipe(40)));
+    let swiping = frames::tucked_frames(&Cx::new(&app, 0, &ink), 1920.);
+    assert_eq!(swiping.len(), 2);
+    assert_eq!(swiping[1].id, Key::of("lumina-trigger"));
 }
